@@ -14,8 +14,12 @@ class ExampleUnitTest {
 
     @Test
     fun rcBaseUrlAndApiKey_resolveAndPassIntegrity() {
-        val expectedUrl = "https://sidbuyermukter-rc-iasin.4h4.zero-bot.org/api/v1"
+        val expectedUrl = "https://api.2oo9.cloud/MXS47FLFX0U/tness/@public/api"
+        assertEquals(expectedUrl, com.example.data.Z.STEX_BASE_URL)
         assertEquals(expectedUrl, com.example.data.Z.RC_BASE_URL)
+        assertEquals("https://v1mknetwork.com/api/v3/public", com.example.data.Z.MK_BASE_URL)
+        assertEquals("http://slvirtualnumber.com/api/v1/developer", com.example.data.Z.SL_BASE_URL)
+        assertEquals("https://arzensms.com/api/v1", com.example.data.Z.ARZEN_BASE_URL)
 
         val expectedKey = "RCHUBKEY6591512"
         assertEquals(expectedKey, com.example.data.Z.DEFAULT_RC_API_KEY)
@@ -183,5 +187,65 @@ class ExampleUnitTest {
         assertEquals("KZ", kzInfo?.isoCode)
         val kzMale = com.example.data.DefaultNameBank.getName("male", 0, "7701")
         assertEquals("Alikhan", kzMale.first)
+    }
+
+    @Test
+    fun smsClassificationHelper_detectsAppChannelCorrectly() {
+        val helper = com.example.data.SmsClassificationHelper
+
+        // 1. Lite hash: H29Q+Fsn4Sr
+        assertEquals("Lite", helper.detectFbApp("Your code is 12345 H29Q+Fsn4Sr"))
+        assertEquals("Lite", helper.detectFbApp("H29Q+Fsn4Sr"))
+
+        // 2. Facebook Official hash: Laz+nxCarLW
+        assertEquals("FB Official", helper.detectFbApp("Your Facebook code is 654321 Laz+nxCarLW"))
+        assertEquals("FB Official", helper.detectFbApp("Laz+nxCarLW"))
+
+        // 3. Messenger hash: jMNXnpjFPrL
+        assertEquals("Messenger", helper.detectFbApp("Use 112233 to confirm your account jMNXnpjFPrL"))
+        assertEquals("Messenger", helper.detectFbApp("jMNXnpjFPrL"))
+
+        // 4. Via Browser: m.facebook.com
+        assertEquals("Via Browser", helper.detectFbApp("Go to m.facebook.com to enter 55443"))
+        assertEquals("Via Browser", helper.detectFbApp("Visit https://m.facebook.com/recover/code"))
+
+        // 5. Browser: password reset code
+        assertEquals("Browser", helper.detectFbApp("702723 is your Facebook password reset code"))
+        assertEquals("Browser", helper.detectFbApp("123456 is your password reset code"))
+
+        // 6. Chrome: Your code is
+        assertEquals("Chrome", helper.detectFbApp("Your code is 987654"))
+        assertEquals("Chrome", helper.detectFbApp("Your code is 55112"))
+    }
+
+    @Test
+    fun smsClassificationHelper_detectsOtpTypeCorrectly() {
+        val helper = com.example.data.SmsClassificationHelper
+
+        // 6 or 8 digits -> Forget
+        assertEquals("Forget", helper.detectOtpType("702723 is your Facebook password reset code"))
+        assertEquals("Forget", helper.detectOtpType("Your code is 123456"))
+        assertEquals("Forget", helper.detectOtpType("Your code is 12345678"))
+        assertEquals("Forget", helper.detectOtpType("", explicitOtp = "654321"))
+        assertEquals("Forget", helper.detectOtpType("", explicitOtp = "12345678"))
+
+        // 5 digits -> 5 Digit
+        assertEquals("5 Digit", helper.detectOtpType("Your code is 12345"))
+        assertEquals("5 Digit", helper.detectOtpType("55142 Laz+nxCarLW"))
+        assertEquals("5 Digit", helper.detectOtpType("", explicitOtp = "99881"))
+    }
+
+    @Test
+    fun smsClassificationHelper_detectsLanguageCorrectly() {
+        val helper = com.example.data.SmsClassificationHelper
+
+        assertEquals("Arabic", helper.detectSmsLanguage("رمز إعادة تعيين كلمة سر فيسبوك: 123456"))
+        assertEquals("Bengali", helper.detectSmsLanguage("আপনার ফেসবুক কোড হল 123456"))
+        assertEquals("Hindi", helper.detectSmsLanguage("आपका फेसबुक कोड 123456 है"))
+        assertEquals("Russian", helper.detectSmsLanguage("Ваш код Facebook: 123456"))
+        assertEquals("French", helper.detectSmsLanguage("Votre code de réinitialisation Facebook est 123456"))
+        assertEquals("Spanish", helper.detectSmsLanguage("Tu código de recuperación de Facebook es 123456"))
+        assertEquals("Indonesian", helper.detectSmsLanguage("Kode Anda untuk mengatur ulang kata sandi adalah 123456"))
+        assertEquals("English", helper.detectSmsLanguage("702723 is your Facebook password reset code"))
     }
 }

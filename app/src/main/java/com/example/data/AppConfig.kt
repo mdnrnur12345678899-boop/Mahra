@@ -12,7 +12,11 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 object Z {
+    val STEX_BASE_URL: String get() = EncodedLinks.rcBaseUrl
     val RC_BASE_URL: String get() = EncodedLinks.rcBaseUrl
+    val MK_BASE_URL: String get() = EncodedLinks.mkBaseUrl
+    val SL_BASE_URL: String get() = EncodedLinks.slBaseUrl
+    val ARZEN_BASE_URL: String get() = EncodedLinks.arzenBaseUrl
     val DEFAULT_RC_API_KEY: String get() = EncodedLinks.defaultRcApiKey
     val FACEBOOK_MOBILE_URL: String get() = EncodedLinks.fbMobileUrl
     val FACEBOOK_REG_URL: String get() = EncodedLinks.fbRegUrl

@@ -12,7 +12,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.OtpForegroundService
 import com.example.data.AppProxyEngine
 import com.example.data.BalanceResult
-import com.example.data.BaseUrlItem
+
 import com.example.data.CountryDialCodeHelper
 import com.example.data.DefaultNameBank
 import com.example.data.CustomPpFolderManager
@@ -72,6 +72,7 @@ sealed interface ActiveDialog {
     data object None : ActiveDialog
     data object LoginCookie : ActiveDialog
     data object RangePicker : ActiveDialog
+    data object ConsoleViewer : ActiveDialog
     data object RcApiKey : ActiveDialog
     data object SpeedSelector : ActiveDialog
     data object Notices : ActiveDialog
@@ -134,8 +135,14 @@ data class MainUiState(
     val speedMultiplier: Float = 2.0f,
     val sheetModeType: Int = 1,
     val fbLocale: String = "en_US",
-    val rcApiKey: String = "",
-    val rcBaseUrl: String = Z.RC_BASE_URL,
+    val activeProvider: com.example.data.NumberApiProvider = com.example.data.NumberApiProvider.STEX,
+    val stexApiKey: String = "",
+    val mkApiKey: String = "",
+    val slApiKey: String = "",
+    val arzenApiKey: String = "",
+    val slCountryCode: String = "",
+    val slBatchTag: String = "",
+    val stexBaseUrl: String = Z.STEX_BASE_URL,
     val savedPassword: String = "",
     val isRandomPassword: Boolean = false,
     val usePasswordDate: Boolean = false,
@@ -167,20 +174,29 @@ data class MainUiState(
     val slot2Number: String = "",
     val slot2Status: String = "Idle",
     val activeDialog: ActiveDialog = ActiveDialog.None,
-    // Range Picker dialog state
-    val rangeTabIndex: Int = 0,
+    // Range Picker dialog state (FB-only across configured providers)
+    val rangeTabIndex: Int = 2,
+    val rangeProviderFilter: com.example.data.NumberApiProvider? = null,
     val rangeSearchQuery: String = "",
     val isRangesLoading: Boolean = false,
-    val rangeStatusText: String = "Connecting to RC API...",
-    val rangeBalanceText: String = "Checking...",
+    val rangeStatusText: String = "Fetching live Facebook ranges...",
+    val rangeBalanceText: String = "Live API",
     val rangeItems: List<TerminalRangeItem> = emptyList(),
+    // Multi-Panel Console / Radar Viewer dialog state
+    val consoleItems: List<TerminalRangeItem> = emptyList(),
+    val isConsoleLoading: Boolean = false,
+    val isConsoleAutoLive: Boolean = true,
+    val consoleStatusText: String = "Connecting Console & Radar...",
+    val consoleSummaryText: String = "All Panels Live Console (FB)",
+    val consoleSearchQuery: String = "",
+    val consoleProviderFilter: com.example.data.NumberApiProvider? = null,
     // Startup notice popup (once per unseen notice ID until crossed out)
     val startupNoticePopup: NoticeItem? = null,
     // Firebase App Control & Multiple Base URLs
     val isAppEnabled: Boolean = true,
     val offNoticeMessage: String = FirebaseConfig.DEFAULT_OFF_NOTICE,
     val telegramChannelUrl: String = FirebaseConfig.DEFAULT_TELEGRAM_URL,
-    val baseUrlsList: List<BaseUrlItem> = emptyList(),
+
     val currentUserAgent: String = "",
     val currentDeviceId: String = "",
     val currentDeviceLabel: String = "",
@@ -213,7 +229,41 @@ data class MainUiState(
     val showBubbleAutoLite: Boolean = false,
     val showBubbleProxy: Boolean = false,
     val sheetEditorRows: List<List<String>> = emptyList()
-)
+) {
+    fun apiKeyFor(provider: com.example.data.NumberApiProvider): String {
+        return when (provider) {
+            com.example.data.NumberApiProvider.STEX -> stexApiKey
+            com.example.data.NumberApiProvider.MK_NETWORK -> mkApiKey
+            com.example.data.NumberApiProvider.SL_VIRTUAL -> slApiKey
+            com.example.data.NumberApiProvider.ARZEN_SMS -> arzenApiKey
+        }
+    }
+
+    fun baseUrlFor(provider: com.example.data.NumberApiProvider): String {
+        return when (provider) {
+            com.example.data.NumberApiProvider.STEX -> stexBaseUrl
+            com.example.data.NumberApiProvider.MK_NETWORK -> Z.MK_BASE_URL
+            com.example.data.NumberApiProvider.SL_VIRTUAL -> Z.SL_BASE_URL
+            com.example.data.NumberApiProvider.ARZEN_SMS -> Z.ARZEN_BASE_URL
+        }
+    }
+
+    fun configuredProviders(): List<com.example.data.ProviderApiConfig> {
+        return com.example.data.NumberApiProvider.entries.map { provider ->
+            com.example.data.ProviderApiConfig(
+                provider = provider,
+                baseUrl = baseUrlFor(provider).trim().trimEnd('/'),
+                apiKey = apiKeyFor(provider).trim()
+            )
+        }
+    }
+
+    val activeApiKey: String
+        get() = apiKeyFor(activeProvider)
+
+    val activeBaseUrl: String
+        get() = baseUrlFor(activeProvider)
+}
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -238,6 +288,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val currentTestingNumbers = arrayOf("", "", "")
     private val currentTestingRids = arrayOf("", "", "")
     private val currentSlotBaseUrls = arrayOf("", "", "")
+    private val currentSlotRequestIds = longArrayOf(0L, 0L, 0L)
+    private val currentSlotRentalIds = arrayOf("", "", "")
+    private val currentSlotProviders = arrayOf(
+        com.example.data.NumberApiProvider.STEX,
+        com.example.data.NumberApiProvider.STEX,
+        com.example.data.NumberApiProvider.STEX
+    )
     private val slotErrorRetries = intArrayOf(0, 0, 0)
     private val slotSubmitted = booleanArrayOf(false, false, false)
     private val slotWebViewActive = booleanArrayOf(false, false, false)
@@ -260,6 +317,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingCustomModeActive: Boolean = false
 
     private var fullRangesForTab: List<TerminalRangeItem> = emptyList()
+    private var fullConsoleItems: List<TerminalRangeItem> = emptyList()
+    private var consoleLiveJob: Job? = null
     private var startupNoticeDismissedThisLaunch = false
     private var lastObservedOtpSeq = 0L
     private var proxyStartedByAutoFlow = false
@@ -329,7 +388,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isAppEnabled = fullInitial.isAppEnabled,
                     offNoticeMessage = fullInitial.offNoticeMessage,
                     telegramChannelUrl = fullInitial.telegramChannelUrl,
-                    baseUrlsList = fullInitial.baseUrlsList,
+
                     currentDeviceId = fullInitial.currentDeviceId,
                     currentDeviceLabel = fullInitial.currentDeviceLabel,
                     useRealDeviceIdentity = fullInitial.useRealDeviceIdentity,
@@ -415,13 +474,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val savedNumber = sp.getString(KEY_LAST_ALLOCATED_NUMBER, "") ?: ""
         val initialResult = if (savedNumber.isNotEmpty()) "Number: +$savedNumber" else "Result: Ready"
 
-        val effectiveKey = if (sp.contains(KEY_RC_API_KEY)) {
-            (sp.getString(KEY_RC_API_KEY, "") ?: "").trim()
+        val effectiveKey = if (sp.contains(KEY_STEX_API_KEY)) {
+            (sp.getString(KEY_STEX_API_KEY, "") ?: "").trim()
         } else {
-            val defaultKey = Z.DEFAULT_RC_API_KEY.trim()
-            sp.edit().putString(KEY_RC_API_KEY, defaultKey).apply()
-            defaultKey
+            val legacyKey = (sp.getString(KEY_RC_API_KEY, "") ?: "").trim()
+            if (legacyKey.isNotEmpty() && legacyKey != Z.DEFAULT_RC_API_KEY.trim()) {
+                sp.edit().putString(KEY_STEX_API_KEY, legacyKey).remove(KEY_RC_API_KEY).apply()
+                legacyKey
+            } else {
+                if (sp.contains(KEY_RC_API_KEY)) {
+                    sp.edit().remove(KEY_RC_API_KEY).apply()
+                }
+                ""
+            }
         }
+
+        val rawProvider = sp.getString(KEY_ACTIVE_API_PROVIDER, null)
+        val activeProvider = com.example.data.NumberApiProvider.fromId(rawProvider)
+        if (rawProvider.equals("rc_hub", ignoreCase = true)) {
+            sp.edit().putString(KEY_ACTIVE_API_PROVIDER, activeProvider.id).apply()
+        }
+        val mkKey = (sp.getString(KEY_MK_API_KEY, "") ?: "").trim()
+        val slKey = (sp.getString(KEY_SL_API_KEY, "") ?: "").trim()
+        val arzenKey = (sp.getString(KEY_ARZEN_API_KEY, "") ?: "").trim()
+        val slCountryCode = (sp.getString(KEY_SL_COUNTRY_CODE, "") ?: "").trim()
+        val slBatchTag = (sp.getString(KEY_SL_BATCH_TAG, "") ?: "").trim()
 
         if (sp.contains(KEY_RC_BASE_URL)) {
             sp.edit().remove(KEY_RC_BASE_URL).apply()
@@ -438,8 +515,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             speedMultiplier = sp.getFloat(KEY_SPEED_MULTIPLIER, 2.0f),
             sheetModeType = sp.getInt(KEY_SHEET_MODE, 1),
             fbLocale = storedLocale,
-            rcApiKey = effectiveKey,
-            rcBaseUrl = Z.RC_BASE_URL
+            activeProvider = activeProvider,
+            stexApiKey = effectiveKey,
+            mkApiKey = mkKey,
+            slApiKey = slKey,
+            arzenApiKey = arzenKey,
+            slCountryCode = slCountryCode,
+            slBatchTag = slBatchTag,
+            stexBaseUrl = Z.STEX_BASE_URL
         )
     }
 
@@ -474,7 +557,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isAppEnabled = true,
             offNoticeMessage = cachedStatus.noticeMessage,
             telegramChannelUrl = cachedStatus.telegramUrl,
-            baseUrlsList = FirebaseManager.getCachedBaseUrls(appContext),
+
             currentDeviceId = initialDevice.deviceId,
             currentDeviceLabel = initialDevice.label,
             useRealDeviceIdentity = useRealDevice,
@@ -497,10 +580,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openDialog(dialog: ActiveDialog) {
+        if (dialog !is ActiveDialog.ConsoleViewer) {
+            consoleLiveJob?.cancel()
+            consoleLiveJob = null
+        }
         _uiState.update { it.copy(activeDialog = dialog) }
         if (dialog is ActiveDialog.RangePicker) {
-            loadRangesForTab(_uiState.value.rangeTabIndex)
+            loadFbRanges(_uiState.value.rangeProviderFilter)
             refreshBalance()
+        } else if (dialog is ActiveDialog.ConsoleViewer) {
+            startConsoleLivePolling()
         } else if (dialog is ActiveDialog.Notices) {
             NoticeManager.markAllRead(appContext)
             refreshNotices()
@@ -510,6 +599,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissDialog() {
+        consoleLiveJob?.cancel()
+        consoleLiveJob = null
         val wasAutoPpPicker = _uiState.value.activeDialog is ActiveDialog.AutoPpPicker
         _uiState.update { it.copy(activeDialog = ActiveDialog.None) }
         if (wasAutoPpPicker && !_uiState.value.isAutoPpTabOpen) {
@@ -977,24 +1068,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshAppStatus() {
         viewModelScope.launch(Dispatchers.IO) {
             val status = FirebaseManager.fetchAppControlStatus(appContext)
-            val urls = FirebaseManager.fetchBaseUrls(appContext)
-            val enabledPrimary = urls.firstOrNull { it.isEnabled }?.url?.trim()?.trimEnd('/')
-                ?.takeIf { it.isNotEmpty() } ?: Z.RC_BASE_URL
             _uiState.update {
                 it.copy(
                     isAppEnabled = true,
                     offNoticeMessage = status.noticeMessage,
-                    telegramChannelUrl = status.telegramUrl,
-                    baseUrlsList = urls,
-                    rcBaseUrl = enabledPrimary
+                    telegramChannelUrl = status.telegramUrl
                 )
             }
         }
     }
 
-    fun getActiveBaseUrls(): List<String> {
-        val list = _uiState.value.baseUrlsList.filter { it.isEnabled }.map { it.url.trim().trimEnd('/') }
-        return if (list.isNotEmpty()) list else listOf(_uiState.value.rcBaseUrl.trim().trimEnd('/'))
+    fun getActiveBaseUrls(
+        provider: com.example.data.NumberApiProvider = _uiState.value.activeProvider
+    ): List<String> {
+        val url = when (provider) {
+            com.example.data.NumberApiProvider.STEX -> _uiState.value.stexBaseUrl.trim().trimEnd('/')
+            com.example.data.NumberApiProvider.MK_NETWORK -> Z.MK_BASE_URL.trim().trimEnd('/')
+            com.example.data.NumberApiProvider.SL_VIRTUAL -> Z.SL_BASE_URL.trim().trimEnd('/')
+            com.example.data.NumberApiProvider.ARZEN_SMS -> Z.ARZEN_BASE_URL.trim().trimEnd('/')
+        }
+        return listOf(url)
+    }
+
+    fun selectApiProvider(provider: com.example.data.NumberApiProvider) {
+        if (_uiState.value.activeProvider == provider) return
+        sp.edit().putString(KEY_ACTIVE_API_PROVIDER, provider.id).apply()
+        _uiState.update { it.copy(activeProvider = provider) }
+        showToast("🔄 Provider: ${provider.displayName}")
+        if (_uiState.value.activeDialog is ActiveDialog.RangePicker) {
+            fullRangesForTab = emptyList()
+            loadFbRanges(_uiState.value.rangeProviderFilter)
+            refreshBalance()
+        }
+    }
+
+    fun toggleApiProvider() {
+        val providers = com.example.data.NumberApiProvider.entries
+        val idx = providers.indexOf(_uiState.value.activeProvider)
+        val next = providers[(idx + 1) % providers.size]
+        selectApiProvider(next)
     }
 
     fun setSheetMode(mode: Int) {
@@ -1009,19 +1121,91 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveRcApiConfig(apiKey: String): Boolean {
-        val cleanKey = apiKey.trim()
-        if (cleanKey.isNotEmpty() && (cleanKey.length != 15 || !cleanKey.startsWith(Z.KEY_PREFIX, ignoreCase = true))) {
-            showToast("❌ Invalid API Key format (15 chars required)")
-            return false
-        }
+        return saveApiKeys(
+            stexKey = apiKey,
+            mkKey = _uiState.value.mkApiKey,
+            slKey = _uiState.value.slApiKey,
+            arzenKey = _uiState.value.arzenApiKey,
+            selectedProvider = _uiState.value.activeProvider
+        )
+    }
+
+    fun saveApiKeys(
+        stexKey: String,
+        mkKey: String,
+        selectedProvider: com.example.data.NumberApiProvider = _uiState.value.activeProvider
+    ): Boolean {
+        return saveApiKeys(
+            stexKey = stexKey,
+            mkKey = mkKey,
+            slKey = _uiState.value.slApiKey,
+            arzenKey = _uiState.value.arzenApiKey,
+            selectedProvider = selectedProvider
+        )
+    }
+
+    fun saveApiKeys(
+        stexKey: String,
+        mkKey: String,
+        slKey: String,
+        selectedProvider: com.example.data.NumberApiProvider = _uiState.value.activeProvider
+    ): Boolean {
+        return saveApiKeys(
+            stexKey = stexKey,
+            mkKey = mkKey,
+            slKey = slKey,
+            arzenKey = _uiState.value.arzenApiKey,
+            selectedProvider = selectedProvider
+        )
+    }
+
+    fun saveApiKeys(
+        stexKey: String,
+        mkKey: String,
+        slKey: String,
+        arzenKey: String,
+        selectedProvider: com.example.data.NumberApiProvider = _uiState.value.activeProvider
+    ): Boolean {
+        val cleanStex = stexKey.trim()
+        val cleanMk = mkKey.trim()
+        val cleanSl = slKey.trim()
+        val cleanArzen = arzenKey.trim()
         sp.edit()
-            .putString(KEY_RC_API_KEY, cleanKey)
-            .putBoolean(KEY_USER_SAVED_RC_API_KEY, cleanKey.isNotEmpty())
+            .putString(KEY_STEX_API_KEY, cleanStex)
+            .remove(KEY_RC_API_KEY)
+            .remove(KEY_USER_SAVED_RC_API_KEY)
+            .putString(KEY_MK_API_KEY, cleanMk)
+            .putString(KEY_SL_API_KEY, cleanSl)
+            .putString(KEY_ARZEN_API_KEY, cleanArzen)
+            .putString(KEY_ACTIVE_API_PROVIDER, selectedProvider.id)
             .remove(KEY_RC_BASE_URL)
             .apply()
-        _uiState.update { it.copy(rcApiKey = cleanKey, activeDialog = ActiveDialog.None) }
-        refreshNotices()
-        showToast("✅ RC API Key সফলভাবে সেভ করা হয়েছে।")
+
+        val activeKey = when (selectedProvider) {
+            com.example.data.NumberApiProvider.STEX -> cleanStex
+            com.example.data.NumberApiProvider.MK_NETWORK -> cleanMk
+            com.example.data.NumberApiProvider.SL_VIRTUAL -> cleanSl
+            com.example.data.NumberApiProvider.ARZEN_SMS -> cleanArzen
+        }
+        val masked = if (activeKey.length > 6) "${activeKey.take(4)}...${activeKey.takeLast(3)}" else activeKey
+        val statusSummary = if (activeKey.isNotEmpty()) {
+            "🔑 ${selectedProvider.shortLabel}: $masked • Live API"
+        } else {
+            "⚠️ ${selectedProvider.displayName} Key Not Set"
+        }
+
+        _uiState.update {
+            it.copy(
+                activeProvider = selectedProvider,
+                stexApiKey = cleanStex,
+                mkApiKey = cleanMk,
+                slApiKey = cleanSl,
+                arzenApiKey = cleanArzen,
+                rangeBalanceText = statusSummary,
+                activeDialog = ActiveDialog.None
+            )
+        }
+        showToast("✅ ${selectedProvider.displayName} এবং API Key সেভ করা হয়েছে।")
         return true
     }
 
@@ -1798,18 +1982,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onRangeSelected(item: TerminalRangeItem) {
-        sp.edit()
+        val chosenProvider = item.provider
+        val hasPrefix = item.rid.startsWith("RC-", ignoreCase = true) ||
+            item.rid.startsWith("RCHUB-", ignoreCase = true)
+        val editor = sp.edit()
             .putString(KEY_PERSISTENT_RANGE, item.rid)
             .putString(KEY_SELECTED_RANGE, item.rid)
-            .apply()
-        _uiState.update {
-            it.copy(
+            .putString(KEY_SL_COUNTRY_CODE, item.countryCode)
+            .putString(KEY_SL_BATCH_TAG, item.batchTag)
+        if (!hasPrefix && chosenProvider != null) {
+            editor.putString(KEY_ACTIVE_API_PROVIDER, chosenProvider.id)
+        }
+        editor.apply()
+
+        consoleLiveJob?.cancel()
+        consoleLiveJob = null
+
+        _uiState.update { cur ->
+            cur.copy(
                 rangeInput = item.rid,
                 selectedRid = item.rid,
+                slCountryCode = item.countryCode,
+                slBatchTag = item.batchTag,
+                activeProvider = if (!hasPrefix && chosenProvider != null) chosenProvider else cur.activeProvider,
                 activeDialog = ActiveDialog.None
             )
         }
-        showToast("✅ Selected: ${item.rangeRaw}")
+        val countryBadge = CountryDialCodeHelper.detectFromPhoneNumber(item.rid)?.isoCode
+            ?: item.countryCode
+        val badgeText = if (countryBadge.isNotEmpty()) " ($countryBadge)" else ""
+        showToast("✅ Selected: ${item.rangeRaw}$badgeText")
     }
 
     fun onRangeSearchQueryChange(query: String) {
@@ -1817,27 +2019,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         applyRangeFilter()
     }
 
+    fun selectRangeProviderFilter(provider: com.example.data.NumberApiProvider?) {
+        _uiState.update { it.copy(rangeProviderFilter = provider) }
+        loadFbRanges(provider)
+    }
+
     fun loadRangesForTab(tabIndex: Int) {
+        loadFbRanges(_uiState.value.rangeProviderFilter)
+    }
+
+    fun loadFbRanges(filterProvider: com.example.data.NumberApiProvider? = _uiState.value.rangeProviderFilter) {
+        val state = _uiState.value
+        val configs = state.configuredProviders()
+        val hasAnyKey = configs.any {
+            it.apiKey.isNotBlank() && (filterProvider == null || it.provider == filterProvider)
+        }
         _uiState.update {
             it.copy(
-                rangeTabIndex = tabIndex,
+                rangeTabIndex = 2,
+                rangeProviderFilter = filterProvider,
                 isRangesLoading = true,
-                rangeStatusText = "Fetching live data from API..."
+                rangeStatusText = if (filterProvider != null) {
+                    "Fetching ${filterProvider.displayName} Facebook ranges..."
+                } else {
+                    "Fetching Facebook ranges across all panels..."
+                }
             )
         }
-        val apiKey = _uiState.value.rcApiKey.trim()
-        val baseUrl = _uiState.value.rcBaseUrl.trim()
 
-        if (apiKey.isEmpty()) {
-            val fallback = listOf("22467", "26134", "22809", "23480", "6281", "1202", "44740", "88017").map {
-                TerminalRangeItem("${it}XXX", it, tag = "Preset")
+        if (!hasAnyKey) {
+            val targetLabel = filterProvider?.displayName ?: "Stex / MK / SL / Arzen"
+            val fallbackRaw = listOf("22467", "26134", "22809", "23480", "6281", "1202", "44740", "88017").map {
+                val iso = CountryDialCodeHelper.detectFromPhoneNumber(it)?.isoCode ?: ""
+                TerminalRangeItem(
+                    rangeRaw = "${it}XXX",
+                    rid = it,
+                    tag = "Facebook • Preset",
+                    countryCode = iso,
+                    serviceName = "Facebook"
+                )
+            }
+            val fallback = if (filterProvider != null) {
+                RcApiClient.applyProviderPrefix(fallbackRaw, filterProvider)
+            } else {
+                fallbackRaw
             }
             fullRangesForTab = fallback
             _uiState.update {
                 it.copy(
                     isRangesLoading = false,
-                    rangeBalanceText = "⚠️ API Key Not Set",
-                    rangeStatusText = "⚠️ Set RC API Key from Menu for live traffic"
+                    rangeBalanceText = "⚠️ $targetLabel Key Not Set",
+                    rangeStatusText = "⚠️ Set API Key in Menu ($targetLabel)"
                 )
             }
             applyRangeFilter()
@@ -1845,20 +2077,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            val candidates = getActiveBaseUrls()
-            var res = com.example.data.RangeFetchResult(emptyList(), "No connection")
-            for (url in candidates) {
-                val candidateRes = RcApiClient.fetchRanges(url, apiKey, tabIndex)
-                if (candidateRes.items.isNotEmpty()) {
-                    res = candidateRes
-                    _uiState.update { it.copy(rcBaseUrl = url) }
-                    break
-                } else {
-                    res = candidateRes
-                }
-            }
+            val res = RcApiClient.fetchAllPanelsFacebookRanges(configs, filterProvider = filterProvider)
             fullRangesForTab = res.items
-            _uiState.update { it.copy(isRangesLoading = false) }
+            _uiState.update {
+                it.copy(
+                    isRangesLoading = false,
+                    rangeBalanceText = res.summaryText.ifEmpty { it.rangeBalanceText }
+                )
+            }
             if (res.items.isEmpty() && res.error.isNotEmpty()) {
                 _uiState.update {
                     it.copy(
@@ -1873,20 +2099,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun refreshBalance() {
-        val apiKey = _uiState.value.rcApiKey.trim()
+        val state = _uiState.value
+        val provider = state.activeProvider
+        val apiKey = state.activeApiKey.trim()
         if (apiKey.isEmpty()) {
-            _uiState.update { it.copy(rangeBalanceText = "⚠️ API Key Not Set") }
+            _uiState.update { it.copy(rangeBalanceText = "⚠️ ${provider.displayName} Key Not Set") }
             return
         }
+        val masked = if (apiKey.length > 6) "${apiKey.take(4)}...${apiKey.takeLast(3)}" else apiKey
+        _uiState.update { it.copy(rangeBalanceText = "🔑 ${provider.shortLabel}: $masked • Connecting...") }
         viewModelScope.launch {
-            val candidates = getActiveBaseUrls()
+            val candidates = getActiveBaseUrls(provider)
             for (url in candidates) {
-                val bal: BalanceResult = RcApiClient.fetchBalance(url, apiKey)
+                val bal: BalanceResult = RcApiClient.fetchBalance(url, apiKey, provider)
                 if (bal.success) {
+                    val info = bal.infoText.ifEmpty { "🟢 ${provider.displayName} Active ($masked)" }
                     _uiState.update {
                         it.copy(
-                            rcBaseUrl = url,
-                            rangeBalanceText = "💰 ${bal.balance} ${bal.currency} • ${bal.totalOtps} OTPs"
+                            stexBaseUrl = if (provider == com.example.data.NumberApiProvider.STEX) url else it.stexBaseUrl,
+                            rangeBalanceText = info
                         )
                     }
                     break
@@ -1896,7 +2127,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun applyRangeFilter() {
-        val q = _uiState.value.rangeSearchQuery.trim().lowercase()
+        val state = _uiState.value
+        val q = state.rangeSearchQuery.trim().lowercase()
         val filtered = if (q.isEmpty()) {
             fullRangesForTab
         } else {
@@ -1905,21 +2137,130 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 item.rangeRaw.lowercase().contains(q) ||
                     item.rid.lowercase().contains(q) ||
                     item.tag.lowercase().contains(q) ||
+                    item.countryCode.lowercase().contains(q) ||
+                    (item.provider?.shortLabel?.lowercase()?.contains(q) == true) ||
+                    (item.provider?.displayName?.lowercase()?.contains(q) == true) ||
                     (country?.isoCode?.lowercase()?.contains(q) == true) ||
                     (country?.name?.lowercase()?.contains(q) == true)
             }
         }
-        val tabLabel = when (_uiState.value.rangeTabIndex) {
-            0 -> "Hot FB"
-            1 -> "Live Access"
-            else -> "All FB"
-        }
+        val scopeLabel = state.rangeProviderFilter?.shortLabel ?: "All FB"
         val status = if (filtered.isEmpty()) {
-            "No ranges found in $tabLabel"
+            "No Facebook ranges found in $scopeLabel"
         } else {
-            "Showing ${filtered.size} $tabLabel ranges • Tap to select"
+            "Showing ${filtered.size} FB ranges ($scopeLabel) • Tap to select"
         }
         _uiState.update { it.copy(rangeItems = filtered, rangeStatusText = status) }
+    }
+
+    fun selectConsoleProviderFilter(provider: com.example.data.NumberApiProvider?) {
+        _uiState.update { it.copy(consoleProviderFilter = provider) }
+        refreshConsoleNow()
+    }
+
+    fun onConsoleSearchQueryChange(query: String) {
+        _uiState.update { it.copy(consoleSearchQuery = query) }
+        applyConsoleFilter()
+    }
+
+    fun toggleConsoleAutoLive() {
+        val next = !_uiState.value.isConsoleAutoLive
+        _uiState.update { it.copy(isConsoleAutoLive = next) }
+        if (next && _uiState.value.activeDialog is ActiveDialog.ConsoleViewer) {
+            startConsoleLivePolling()
+        } else if (!next) {
+            consoleLiveJob?.cancel()
+            consoleLiveJob = null
+        }
+    }
+
+    fun refreshConsoleNow() {
+        viewModelScope.launch {
+            fetchAndApplyConsole()
+        }
+    }
+
+    private fun startConsoleLivePolling() {
+        consoleLiveJob?.cancel()
+        consoleLiveJob = viewModelScope.launch {
+            while (isActive && _uiState.value.activeDialog is ActiveDialog.ConsoleViewer) {
+                fetchAndApplyConsole()
+                if (!_uiState.value.isConsoleAutoLive) break
+                delay(5000L)
+            }
+        }
+    }
+
+    private suspend fun fetchAndApplyConsole() {
+        val state = _uiState.value
+        val filterProvider = state.consoleProviderFilter
+        val configs = state.configuredProviders()
+        val hasAnyKey = configs.any {
+            it.apiKey.isNotBlank() && (filterProvider == null || it.provider == filterProvider)
+        }
+        if (!hasAnyKey) {
+            fullConsoleItems = emptyList()
+            _uiState.update {
+                it.copy(
+                    isConsoleLoading = false,
+                    consoleItems = emptyList(),
+                    consoleSummaryText = "⚠️ Set API Key in Menu",
+                    consoleStatusText = "No API key configured for selected panel(s)"
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(isConsoleLoading = true) }
+        val res = RcApiClient.fetchAllPanelsConsole(
+            configs = configs,
+            filterProvider = filterProvider,
+            fbOnly = true
+        )
+        fullConsoleItems = res.items
+        _uiState.update {
+            it.copy(
+                isConsoleLoading = false,
+                consoleSummaryText = res.summaryText.ifEmpty { it.consoleSummaryText }
+            )
+        }
+        if (res.items.isEmpty() && res.error.isNotEmpty()) {
+            _uiState.update {
+                it.copy(
+                    consoleItems = emptyList(),
+                    consoleStatusText = "❌ ${res.error}"
+                )
+            }
+        } else {
+            applyConsoleFilter()
+        }
+    }
+
+    private fun applyConsoleFilter() {
+        val state = _uiState.value
+        val q = state.consoleSearchQuery.trim().lowercase()
+        val filtered = if (q.isEmpty()) {
+            fullConsoleItems
+        } else {
+            fullConsoleItems.filter { item ->
+                val country = CountryDialCodeHelper.detectFromPhoneNumber(item.rid)
+                item.rangeRaw.lowercase().contains(q) ||
+                    item.rid.lowercase().contains(q) ||
+                    item.tag.lowercase().contains(q) ||
+                    item.messagePreview.lowercase().contains(q) ||
+                    item.countryCode.lowercase().contains(q) ||
+                    (item.provider?.shortLabel?.lowercase()?.contains(q) == true) ||
+                    (item.provider?.displayName?.lowercase()?.contains(q) == true) ||
+                    (country?.isoCode?.lowercase()?.contains(q) == true) ||
+                    (country?.name?.lowercase()?.contains(q) == true)
+            }
+        }
+        val scopeLabel = state.consoleProviderFilter?.shortLabel ?: "All Panels"
+        val status = if (filtered.isEmpty()) {
+            "No live Facebook console hits in $scopeLabel"
+        } else {
+            "Live FB Console/Radar: ${filtered.size} ranges ($scopeLabel)"
+        }
+        _uiState.update { it.copy(consoleItems = filtered, consoleStatusText = status) }
     }
 
     fun requestAutoNumberFromJs() {
@@ -1930,14 +2271,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun allocateNumberWithFailover(apiKey: String, targetRid: String): Pair<NumberAllocResult, String> {
-        val candidates = getActiveBaseUrls()
+    private suspend fun allocateNumberWithFailover(
+        provider: com.example.data.NumberApiProvider,
+        apiKey: String,
+        targetRid: String
+    ): Pair<NumberAllocResult, String> {
+        val state = _uiState.value
+        val slCountry = if (targetRid == state.selectedRid) state.slCountryCode else ""
+        val slBatch = if (targetRid == state.selectedRid) state.slBatchTag else ""
+        val candidates = getActiveBaseUrls(provider)
         var lastRes: NumberAllocResult = NumberAllocResult.Error("Connection error")
-        var lastUrl = candidates.firstOrNull() ?: _uiState.value.rcBaseUrl
+        var lastUrl = candidates.firstOrNull() ?: state.activeBaseUrl
         for (url in candidates) {
-            val res = RcApiClient.allocateNumber(url, apiKey, targetRid)
+            val res = RcApiClient.allocateNumber(
+                baseUrl = url,
+                apiKey = apiKey,
+                targetRid = targetRid,
+                provider = provider,
+                countryCode = slCountry,
+                batchTag = slBatch
+            )
             if (res is NumberAllocResult.Success) {
-                _uiState.update { it.copy(rcBaseUrl = url) }
+                if (provider == com.example.data.NumberApiProvider.STEX) {
+                    _uiState.update { it.copy(stexBaseUrl = url) }
+                }
                 return res to url
             }
             lastRes = res
@@ -1956,17 +2313,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         if (state.isAllocatingNumber || state.isVerifyingNumber) return
 
-        val apiKey = state.rcApiKey.trim()
-        if (apiKey.isEmpty()) {
-            _uiState.update { it.copy(resultStatus = "Result: Set API Key!") }
-            showToast("⚠️ অনুগ্রহ করে Menu থেকে RC API Key সেট করুন!")
+        val route = RcApiClient.resolveRangeRoute(rangeStr, state.activeProvider)
+        val provider = route.provider
+        val targetRid = route.targetRid
+        if (targetRid.isEmpty()) {
+            _uiState.update { it.copy(resultStatus = "Result: Invalid Range") }
             notifyFloatingNumberResult(null)
             return
         }
 
-        val targetRid = rangeStr.replace(Regex("X+$"), "").trim()
-        if (targetRid.isEmpty()) {
-            _uiState.update { it.copy(resultStatus = "Result: Invalid Range") }
+        val apiKey = state.apiKeyFor(provider).trim()
+        if (apiKey.isEmpty()) {
+            _uiState.update { it.copy(resultStatus = "Result: Set ${provider.shortLabel} Key!") }
+            showToast("⚠️ অনুগ্রহ করে Menu থেকে ${provider.displayName} API Key সেট করুন!")
             notifyFloatingNumberResult(null)
             return
         }
@@ -1975,12 +2334,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Single allocation without background verification
             directAllocJob?.cancel()
             _uiState.update {
-                it.copy(isAllocatingNumber = true, resultStatus = "Result: Allocating...")
+                it.copy(isAllocatingNumber = true, resultStatus = "Result (${provider.shortLabel}): Allocating...")
             }
             directAllocJob = viewModelScope.launch {
-                val (res, allocatedUrl) = allocateNumberWithFailover(apiKey, targetRid)
+                val (res, allocatedUrl) = allocateNumberWithFailover(provider, apiKey, targetRid)
                 when (res) {
-                    is NumberAllocResult.Success -> handleDirectAssignedNumber(res.number, targetRid, allocatedUrl)
+                    is NumberAllocResult.Success ->
+                        handleDirectAssignedNumber(res.number, targetRid, allocatedUrl, provider, res.requestId, res.rentalId)
                     is NumberAllocResult.OutOfStock -> {
                         _uiState.update {
                             it.copy(isAllocatingNumber = false, resultStatus = "Result: ${res.message}")
@@ -2014,7 +2374,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 slot1Status = "Allocating...",
                 slot2Number = "",
                 slot2Status = "Allocating...",
-                resultStatus = "Checking (3x Fast): Allocating..."
+                resultStatus = "Checking (${provider.shortLabel} 3x): Allocating..."
             )
         }
         OtpForegroundService.ensureRunning(appContext, "Checking 3x numbers in background...")
@@ -2024,7 +2384,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             startBgSlotAllocation(
                 slotIndex = slot,
                 session = mySession,
-                baseUrl = state.rcBaseUrl,
+                provider = provider,
                 apiKey = apiKey,
                 targetRid = targetRid
             )
@@ -2049,7 +2409,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun startBgSlotAllocation(
         slotIndex: Int,
         session: Long,
-        baseUrl: String,
+        provider: com.example.data.NumberApiProvider,
         apiKey: String,
         targetRid: String
     ) {
@@ -2058,7 +2418,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (allocSessionToken.get() != session || sessionWinnerClaimed.get()) return@launch
             updateSlotUi(slotIndex, "", "Allocating...")
 
-            val (res, allocatedUrl) = allocateNumberWithFailover(apiKey, targetRid)
+            val (res, allocatedUrl) = allocateNumberWithFailover(provider, apiKey, targetRid)
             when (res) {
                 is NumberAllocResult.Success -> {
                     if (allocSessionToken.get() != session || sessionWinnerClaimed.get()) return@launch
@@ -2066,6 +2426,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     currentTestingNumbers[slotIndex] = phoneNumber
                     currentTestingRids[slotIndex] = targetRid
                     currentSlotBaseUrls[slotIndex] = allocatedUrl
+                    currentSlotRequestIds[slotIndex] = res.requestId
+                    currentSlotRentalIds[slotIndex] = res.rentalId
+                    currentSlotProviders[slotIndex] = provider
                     slotErrorRetries[slotIndex] = 0
                     slotSubmitted[slotIndex] = false
                     slotWebViewActive[slotIndex] = false
@@ -2170,7 +2533,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(resultStatus = label) }
     }
 
-    private fun handleDirectAssignedNumber(phoneNumber: String, rid: String, allocatedBaseUrl: String) {
+    private fun handleDirectAssignedNumber(
+        phoneNumber: String,
+        rid: String,
+        allocatedBaseUrl: String,
+        provider: com.example.data.NumberApiProvider,
+        requestId: Long,
+        rentalId: String = ""
+    ) {
         _uiState.update {
             it.copy(
                 isAllocatingNumber = false,
@@ -2178,15 +2548,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 capturedUid = "",
                 capturedCookie = "",
                 capturedHasXs = false,
-                resultStatus = "Number: +$phoneNumber (No Check)"
+                resultStatus = "Number (${provider.shortLabel}): +$phoneNumber"
             )
         }
-        showToast("✅ Number: +$phoneNumber")
+        showToast("✅ ${provider.shortLabel} Number: +$phoneNumber")
         sp.edit().putString(KEY_LAST_ALLOCATED_NUMBER, phoneNumber).apply()
         OtpManager.addNumber(appContext, phoneNumber, rid)
         copyToClipboard(appContext, "FB_NUMBER", phoneNumber, showToast = false)
         notifyFloatingNumberResult(phoneNumber)
-        startOtpPolling(_uiState.value.rcApiKey, allocatedBaseUrl.ifEmpty { _uiState.value.rcBaseUrl }, phoneNumber)
+        val pollKey = _uiState.value.apiKeyFor(provider)
+        startOtpPolling(pollKey, allocatedBaseUrl.ifEmpty { _uiState.value.baseUrlFor(provider) }, phoneNumber, provider, requestId, rentalId)
         viewModelScope.launch {
             activateAutoCountryProxyIfEnabled(phoneNumber)
             injectNumberToWebView(phoneNumber)
@@ -2354,7 +2725,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
             val rid = currentTestingRids[slotIndex]
-            val winningBaseUrl = currentSlotBaseUrls[slotIndex].ifEmpty { _uiState.value.rcBaseUrl }
+            val slotProvider = currentSlotProviders[slotIndex]
+            val slotRequestId = currentSlotRequestIds[slotIndex]
+            val slotRentalId = currentSlotRentalIds[slotIndex]
+            val winningBaseUrl = currentSlotBaseUrls[slotIndex].ifEmpty { _uiState.value.baseUrlFor(slotProvider) }
             updateSlotUi(slotIndex, number, "Fresh ✅")
             cancelAllBgChecks(clearFloatingCallback = false)
 
@@ -2365,16 +2739,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     capturedUid = "",
                     capturedCookie = "",
                     capturedHasXs = false,
-                    resultStatus = "Number: +$number (Fresh)"
+                    resultStatus = "Number (${slotProvider.shortLabel}): +$number (Fresh)"
                 )
             }
-            showToast("✅ Slot ${slotIndex + 1} Fresh: +$number")
+            showToast("✅ Slot ${slotIndex + 1} Fresh (${slotProvider.shortLabel}): +$number")
             OtpForegroundService.ensureRunning(appContext, "Fresh Number Found: +$number (Waiting OTP)")
             sp.edit().putString(KEY_LAST_ALLOCATED_NUMBER, number).apply()
             OtpManager.addNumber(appContext, number, rid)
             copyToClipboard(appContext, "FB_NUMBER", number, showToast = false)
             notifyFloatingNumberResult(number)
-            startOtpPolling(_uiState.value.rcApiKey, winningBaseUrl, number)
+            val pollKey = _uiState.value.apiKeyFor(slotProvider)
+            startOtpPolling(pollKey, winningBaseUrl, number, slotProvider, slotRequestId, slotRentalId)
             viewModelScope.launch {
                 activateAutoCountryProxyIfEnabled(number)
                 injectNumberToWebView(number)
@@ -2385,7 +2760,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val rid = currentTestingRids[slotIndex].ifEmpty {
                 _uiState.value.rangeInput.trim().ifEmpty { "22467" }
             }
+            val discardedProvider = currentSlotProviders[slotIndex]
+            val discardedRequestId = currentSlotRequestIds[slotIndex]
+            val discardedRentalId = currentSlotRentalIds[slotIndex]
+            val discardedBaseUrl = currentSlotBaseUrls[slotIndex]
+            if (discardedProvider == com.example.data.NumberApiProvider.SL_VIRTUAL && discardedRentalId.isNotEmpty()) {
+                val slKey = _uiState.value.slApiKey.trim()
+                if (slKey.isNotEmpty()) {
+                    viewModelScope.launch {
+                        RcApiClient.cancelSlRental(discardedBaseUrl.ifEmpty { Z.SL_BASE_URL }, slKey, discardedRentalId)
+                    }
+                }
+            } else if (discardedProvider == com.example.data.NumberApiProvider.ARZEN_SMS && discardedRequestId > 0L) {
+                val arzenKey = _uiState.value.arzenApiKey.trim()
+                if (arzenKey.isNotEmpty()) {
+                    viewModelScope.launch {
+                        RcApiClient.cancelArzenNumber(discardedBaseUrl.ifEmpty { Z.ARZEN_BASE_URL }, arzenKey, discardedRequestId)
+                    }
+                }
+            }
             currentTestingNumbers[slotIndex] = ""
+            currentSlotRequestIds[slotIndex] = 0L
+            currentSlotRentalIds[slotIndex] = ""
             slotWebViewActive[slotIndex] = false
             updateSlotUi(slotIndex, number, "Used ❌")
             if (slotUsedWebViewFallback[slotIndex]) {
@@ -2395,6 +2791,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(resultStatus = "Used: +$number (Retrying Slot ${slotIndex + 1})...") }
 
             val state = _uiState.value
+            val slotProvider = discardedProvider
+            val slotKey = state.apiKeyFor(slotProvider).trim()
             bgSlotJobs[slotIndex]?.cancel()
             bgSlotJobs[slotIndex] = viewModelScope.launch {
                 delay(20L)
@@ -2402,8 +2800,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     startBgSlotAllocation(
                         slotIndex = slotIndex,
                         session = session,
-                        baseUrl = state.rcBaseUrl,
-                        apiKey = state.rcApiKey.trim(),
+                        provider = slotProvider,
+                        apiKey = slotKey,
                         targetRid = rid
                     )
                 }
@@ -2427,6 +2825,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             bgSlotTimeoutJobs[i] = null
             currentTestingNumbers[i] = ""
             currentTestingRids[i] = ""
+            currentSlotRequestIds[i] = 0L
+            currentSlotRentalIds[i] = ""
             slotErrorRetries[i] = 0
             slotSubmitted[i] = false
             slotWebViewActive[i] = false
@@ -2497,8 +2897,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _webCommands.tryEmit(WebCommand.EvalMainJs(js))
     }
 
-    private fun startOtpPolling(apiKey: String, basePath: String, targetNumber: String) {
-        BackgroundPollingEngine.startOtpPolling(appContext, basePath, apiKey, targetNumber)
+    private fun startOtpPolling(
+        apiKey: String,
+        basePath: String,
+        targetNumber: String,
+        provider: com.example.data.NumberApiProvider = com.example.data.NumberApiProvider.STEX,
+        requestId: Long = 0L,
+        rentalId: String = ""
+    ) {
+        BackgroundPollingEngine.startOtpPolling(
+            context = appContext,
+            basePath = basePath,
+            apiKey = apiKey,
+            targetNumber = targetNumber,
+            provider = provider,
+            requestId = requestId,
+            rentalId = rentalId
+        )
     }
 
     private fun stopOtpPolling() {
@@ -5090,7 +5505,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_SPEED_MULTIPLIER = "automation_speed_multiplier_v1"
         private const val KEY_LAST_ALLOCATED_NUMBER = "last_allocated_number_v1"
         private const val KEY_LAST_2FA_SECRET = "last_saved_2fa_secret_key"
+        private const val KEY_ACTIVE_API_PROVIDER = "active_api_provider_v1"
+        private const val KEY_STEX_API_KEY = "stex_api_key"
         private const val KEY_RC_API_KEY = "rc_api_key"
+        private const val KEY_MK_API_KEY = "mk_api_key"
+        private const val KEY_SL_API_KEY = "sl_api_key"
+        private const val KEY_ARZEN_API_KEY = "arzen_api_key"
+        private const val KEY_SL_COUNTRY_CODE = "selected_sl_country_code_v1"
+        private const val KEY_SL_BATCH_TAG = "selected_sl_batch_tag_v1"
         private const val KEY_USER_SAVED_RC_API_KEY = "user_saved_rc_api_key_v1"
         private const val KEY_RC_BASE_URL = "rc_base_url_v1"
         private const val KEY_CHECK_VERIFICATION = "is_number_verification_enabled_v1"

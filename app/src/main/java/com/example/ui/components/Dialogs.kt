@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -41,7 +42,12 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
@@ -49,7 +55,9 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VpnLock
@@ -109,9 +117,11 @@ import com.example.data.CountryDialCodeHelper
 import com.example.data.FacebookLanguages
 import com.example.data.FbLanguageOption
 import com.example.data.NoticeItem
+import com.example.data.NumberApiProvider
 import com.example.data.OtpRecord
 import com.example.data.PasswordHelper
 import com.example.data.PpCategory
+import com.example.data.Z
 import com.example.data.ProxyProfile
 import com.example.data.ProxyProtocol
 import com.example.data.ProxyRuntimeState
@@ -164,10 +174,18 @@ fun RcDialogsHost(
     notices: List<NoticeItem>,
     noticeError: String,
     onDismiss: () -> Unit,
-    onSelectRangeTab: (Int) -> Unit,
+    onSelectRangeTab: (Int) -> Unit = {},
+    onSelectRangeProvider: (NumberApiProvider) -> Unit = {},
+    onSelectRangeProviderFilter: (NumberApiProvider?) -> Unit = {},
+    onRefreshRanges: () -> Unit = { onSelectRangeTab(2) },
     onRangeSearchChange: (String) -> Unit,
     onSelectRange: (TerminalRangeItem) -> Unit,
+    onSelectConsoleProviderFilter: (NumberApiProvider?) -> Unit = {},
+    onConsoleSearchChange: (String) -> Unit = {},
+    onToggleConsoleAutoLive: () -> Unit = {},
+    onRefreshConsole: () -> Unit = {},
     onSaveRcApi: (String) -> Boolean,
+    onSaveApiKeys: (String, String, String, String, NumberApiProvider) -> Boolean = { rc, _, _, _, _ -> onSaveRcApi(rc) },
     onSelectSpeed: (Float) -> Unit,
     onRefreshNotices: () -> Unit,
     onOpenNoticeCenter: () -> Unit,
@@ -213,16 +231,32 @@ fun RcDialogsHost(
             RangePickerDialog(
                 state = state,
                 onDismiss = onDismiss,
-                onSelectTab = onSelectRangeTab,
+                onSelectProviderFilter = onSelectRangeProviderFilter,
+                onRefresh = onRefreshRanges,
                 onSearchChange = onRangeSearchChange,
+                onSelect = onSelectRange
+            )
+        }
+        ActiveDialog.ConsoleViewer -> {
+            ConsoleViewerDialog(
+                state = state,
+                onDismiss = onDismiss,
+                onSelectProviderFilter = onSelectConsoleProviderFilter,
+                onSearchChange = onConsoleSearchChange,
+                onToggleAutoLive = onToggleConsoleAutoLive,
+                onRefresh = onRefreshConsole,
                 onSelect = onSelectRange
             )
         }
         ActiveDialog.RcApiKey -> {
             RcApiKeyDialog(
-                currentKey = state.rcApiKey,
+                currentStexKey = state.stexApiKey,
+                currentMkKey = state.mkApiKey,
+                currentSlKey = state.slApiKey,
+                currentArzenKey = state.arzenApiKey,
+                currentProvider = state.activeProvider,
                 onDismiss = onDismiss,
-                onSave = onSaveRcApi
+                onSaveApiKeys = onSaveApiKeys
             )
         }
         ActiveDialog.SpeedSelector -> {
@@ -385,7 +419,8 @@ fun RcDialogsHost(
 private fun RangePickerDialog(
     state: MainUiState,
     onDismiss: () -> Unit,
-    onSelectTab: (Int) -> Unit,
+    onSelectProviderFilter: (NumberApiProvider?) -> Unit = {},
+    onRefresh: () -> Unit = {},
     onSearchChange: (String) -> Unit,
     onSelect: (TerminalRangeItem) -> Unit
 ) {
@@ -442,7 +477,7 @@ private fun RangePickerDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Public,
-                                contentDescription = "Live Ranges",
+                                contentDescription = "Facebook Ranges",
                                 tint = tealAccent,
                                 modifier = Modifier.size(22.dp)
                             )
@@ -450,7 +485,7 @@ private fun RangePickerDialog(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Live Traffic Ranges",
+                                text = "Facebook Live Ranges (All Panels)",
                                 color = palette.primaryText,
                                 fontSize = 16.5.sp,
                                 fontWeight = FontWeight.ExtraBold
@@ -465,7 +500,7 @@ private fun RangePickerDialog(
                             )
                         }
                         IconButton(
-                            onClick = { onSelectTab(state.rangeTabIndex) },
+                            onClick = onRefresh,
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(12.dp))
@@ -475,7 +510,7 @@ private fun RangePickerDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Refresh,
-                                contentDescription = "Refresh Ranges",
+                                contentDescription = "Refresh Facebook Ranges",
                                 tint = palette.accentCyan,
                                 modifier = Modifier.size(19.dp)
                             )
@@ -503,7 +538,7 @@ private fun RangePickerDialog(
                         }
                     }
 
-                    // Active Range + Auto Country Name Banner
+                    // Active Range + Auto Country Short Name Banner
                     if (activeRangeCode.isNotEmpty()) {
                         Row(
                             modifier = Modifier
@@ -577,64 +612,15 @@ private fun RangePickerDialog(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    // Segmented Tabs
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(palette.dialogCard)
-                            .border(1.dp, palette.dialogBorder, RoundedCornerShape(14.dp))
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        val tabs = listOf(
-                            Triple("Hot", Icons.Filled.Whatshot, amberAccent),
-                            Triple("Live", Icons.Filled.Sensors, emeraldAccent),
-                            Triple("All FB", Icons.Filled.Public, palette.accentCyan)
-                        )
-                        tabs.forEachIndexed { idx, (label, icon, activeColor) ->
-                            val active = state.rangeTabIndex == idx
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (active) activeColor else Color.Transparent)
-                                    .clickable { onSelectTab(idx) }
-                                    .padding(horizontal = 6.dp)
-                                    .testTag("tab_range_$idx"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = null,
-                                    tint = if (active) Color.White else palette.secondaryText,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = label,
-                                    color = if (active) Color.White else palette.secondaryText,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
                     // Search Bar
                     OutlinedTextField(
                         value = state.rangeSearchQuery,
                         onValueChange = onSearchChange,
                         placeholder = {
                             Text(
-                                text = "Search code or country (e.g. 22467, BD, Guinea)...",
+                                text = "Search FB range, RC-, RCHUB-, country (SL, BD)...",
                                 color = palette.secondaryText,
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -706,255 +692,904 @@ private fun RangePickerDialog(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // List / Loading / Empty states
                     when {
                         state.isRangesLoading && state.rangeItems.isEmpty() -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(320.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(palette.dialogCard)
-                                    .border(1.dp, palette.dialogBorder, RoundedCornerShape(16.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(32.dp),
-                                        strokeWidth = 3.dp,
-                                        color = tealAccent
-                                    )
-                                    Text(
-                                        text = "Fetching live ranges...",
-                                        color = palette.secondaryText,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
+                            RangeLoadingBox(
+                                text = "Fetching Facebook ranges...",
+                                accent = tealAccent
+                            )
                         }
 
                         state.rangeItems.isEmpty() -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(320.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(palette.dialogCard)
-                                    .border(1.dp, palette.dialogBorder, RoundedCornerShape(16.dp))
-                                    .padding(20.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.SearchOff,
-                                        contentDescription = null,
-                                        tint = palette.secondaryText.copy(alpha = 0.7f),
-                                        modifier = Modifier.size(38.dp)
-                                    )
-                                    Text(
-                                        text = state.rangeStatusText,
-                                        color = palette.primaryText,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (state.rangeSearchQuery.isNotEmpty()) {
-                                            OutlinedButton(onClick = { onSearchChange("") }) {
-                                                Text("Clear Search", fontSize = 12.sp)
-                                            }
-                                        }
-                                        Button(
-                                            onClick = { onSelectTab(state.rangeTabIndex) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = BtnRangeTeal)
-                                        ) {
-                                            Text("Retry", fontSize = 12.sp, color = Color.White)
-                                        }
-                                    }
-                                }
-                            }
+                            RangeEmptyBox(
+                                message = state.rangeStatusText,
+                                showClearSearch = state.rangeSearchQuery.isNotEmpty(),
+                                onClearSearch = { onSearchChange("") },
+                                onRetry = onRefresh
+                            )
                         }
 
                         else -> {
                             LazyColumn(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 240.dp, max = 350.dp),
+                                    .heightIn(min = 240.dp, max = 380.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                items(state.rangeItems, key = { "${it.rid}_${it.rangeRaw}" }) { item ->
-                                    val isSelected = item.rid == state.selectedRid || item.rid == state.rangeInput.trim()
-                                    val countryInfo = remember(item.rid) {
-                                        CountryDialCodeHelper.detectFromPhoneNumber(item.rid)
+                                itemsIndexed(
+                                    state.rangeItems,
+                                    key = { idx, item -> "${idx}_${item.provider?.id ?: ""}_${item.rid}_${item.rangeRaw}_${item.batchTag}" }
+                                ) { _, item ->
+                                    val isSelected = item.rid.equals(state.selectedRid, ignoreCase = true) ||
+                                        item.rid.equals(state.rangeInput.trim(), ignoreCase = true)
+                                    RangeEntryCard(
+                                        item = item,
+                                        isSelected = isSelected,
+                                        accentColor = tealAccent,
+                                        emeraldAccent = emeraldAccent,
+                                        amberAccent = amberAccent,
+                                        testTag = "range_item_${item.rid}",
+                                        onClick = { onSelect(item) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConsoleViewerDialog(
+    state: MainUiState,
+    onDismiss: () -> Unit,
+    onSelectProviderFilter: (NumberApiProvider?) -> Unit,
+    onSearchChange: (String) -> Unit,
+    onToggleAutoLive: () -> Unit,
+    onRefresh: () -> Unit,
+    onSelect: (TerminalRangeItem) -> Unit
+) {
+    val palette = LocalRcPalette.current
+    val amberAccent = if (palette.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+    val emeraldAccent = if (palette.isDark) Color(0xFF34D399) else Color(0xFF059669)
+    val tealAccent = if (palette.isDark) Color(0xFF2DD4BF) else BtnRangeTeal
+
+    val headerGradient = if (palette.isDark) {
+        Brush.horizontalGradient(listOf(Color(0xFF231709), Color(0xFF151E2E)))
+    } else {
+        Brush.horizontalGradient(listOf(Color(0xFFFEF3C7), Color(0xFFE0F2FE)))
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .widthIn(max = 560.dp)
+                .testTag("dialog_console_viewer"),
+            shape = RoundedCornerShape(22.dp),
+            color = palette.dialogBackground,
+            border = BorderStroke(1.2.dp, palette.dialogBorder),
+            tonalElevation = 8.dp,
+            shadowElevation = 16.dp
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(headerGradient)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(amberAccent.copy(alpha = if (palette.isDark) 0.18f else 0.16f))
+                                .border(1.dp, amberAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Sensors,
+                                contentDescription = "Live Console & Radar",
+                                tint = amberAccent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Live Console / Radar (All Panels)",
+                                color = palette.primaryText,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = state.consoleSummaryText,
+                                color = emeraldAccent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Surface(
+                            color = if (state.isConsoleAutoLive) {
+                                emeraldAccent.copy(alpha = if (palette.isDark) 0.22f else 0.16f)
+                            } else {
+                                palette.dialogCard
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (state.isConsoleAutoLive) emeraldAccent.copy(alpha = 0.6f) else palette.dialogBorder
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onToggleAutoLive)
+                                .testTag("btn_console_auto_live")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (state.isConsoleAutoLive) emeraldAccent else palette.secondaryText)
+                                )
+                                Text(
+                                    text = if (state.isConsoleAutoLive) "LIVE" else "PAUSED",
+                                    color = if (state.isConsoleAutoLive) emeraldAccent else palette.secondaryText,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(6.dp))
+                        IconButton(
+                            onClick = onRefresh,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(palette.dialogCard.copy(alpha = 0.85f))
+                                .border(1.dp, palette.dialogBorder, RoundedCornerShape(11.dp))
+                                .testTag("btn_refresh_console")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Refresh Console",
+                                tint = palette.accentCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(Color(0xFFEF4444).copy(alpha = if (palette.isDark) 0.18f else 0.12f))
+                                .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(11.dp))
+                                .testTag("btn_close_console")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Close Console",
+                                tint = if (palette.isDark) Color(0xFFF87171) else Color(0xFFDC2626),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    OutlinedTextField(
+                        value = state.consoleSearchQuery,
+                        onValueChange = onSearchChange,
+                        placeholder = {
+                            Text(
+                                text = "Search console: RC-, RCHUB-, country (SL, BD)...",
+                                color = palette.secondaryText,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "Search Console",
+                                tint = amberAccent,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            if (state.consoleSearchQuery.isNotEmpty()) {
+                                IconButton(onClick = { onSearchChange("") }) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Clear Console Search",
+                                        tint = palette.secondaryText,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = palette.primaryText,
+                            unfocusedTextColor = palette.primaryText,
+                            focusedContainerColor = palette.dialogCard,
+                            unfocusedContainerColor = palette.dialogCard,
+                            focusedBorderColor = amberAccent,
+                            unfocusedBorderColor = palette.dialogBorder
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_console_search")
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (state.isConsoleLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = amberAccent
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = state.consoleStatusText,
+                            color = palette.secondaryText,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    when {
+                        state.isConsoleLoading && state.consoleItems.isEmpty() -> {
+                            RangeLoadingBox(
+                                text = "Polling Console & Radar across all panels...",
+                                accent = amberAccent
+                            )
+                        }
+
+                        state.consoleItems.isEmpty() -> {
+                            RangeEmptyBox(
+                                message = state.consoleStatusText,
+                                showClearSearch = state.consoleSearchQuery.isNotEmpty(),
+                                onClearSearch = { onSearchChange("") },
+                                onRetry = onRefresh
+                            )
+                        }
+
+                        else -> {
+                            val items = state.consoleItems
+                            val masterRange = items.firstOrNull()
+                            val appHitsMap = remember(items) {
+                                val map = mutableMapOf<String, Pair<Int, String>>()
+                                for (entry in items) {
+                                    val app = entry.appName.ifEmpty {
+                                        com.example.data.SmsClassificationHelper.detectFbApp(entry.messagePreview)
                                     }
-                                    val cardBg = if (isSelected) {
-                                        if (palette.isDark) Color(0xFF0D2832) else Color(0xFFE6FFFA)
+                                    val current = map[app] ?: Pair(0, entry.rangeRaw)
+                                    val totalH = current.first + maxOf(entry.hits, 1)
+                                    val bestR = if (entry.hits >= (items.firstOrNull { it.rangeRaw == current.second }?.hits ?: 0)) {
+                                        entry.rangeRaw
                                     } else {
-                                        palette.dialogCard
+                                        current.second
                                     }
-                                    val cardBorder = if (isSelected) tealAccent else palette.dialogBorder
+                                    map[app] = Pair(totalH, bestR)
+                                }
+                                map
+                            }
+                            val topAppEntry = appHitsMap.maxByOrNull { it.value.first }
+                            val topAppName = topAppEntry?.key ?: (masterRange?.appName?.ifEmpty { "Lite" } ?: "Lite")
+                            val topAppHits = topAppEntry?.value?.first ?: (masterRange?.hits ?: 1)
+                            val topAppRange = topAppEntry?.value?.second ?: (masterRange?.rangeRaw ?: "")
 
-                                    Row(
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        color = amberAccent.copy(alpha = if (palette.isDark) 0.16f else 0.12f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, amberAccent.copy(alpha = 0.5f)),
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(cardBg)
-                                            .border(
-                                                width = if (isSelected) 1.5.dp else 1.dp,
-                                                color = cardBorder,
-                                                shape = RoundedCornerShape(14.dp)
-                                            )
-                                            .clickable { onSelect(item) }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                                            .testTag("range_item_${item.rid}"),
-                                        verticalAlignment = Alignment.CenterVertically
+                                            .weight(1f)
+                                            .clickable { masterRange?.let { onSelect(it) } }
+                                            .testTag("banner_top_range")
                                     ) {
-                                        // Country Flag + Short Code Avatar Box
-                                        Column(
-                                            modifier = Modifier
-                                                .width(46.dp)
-                                                .clip(RoundedCornerShape(11.dp))
-                                                .background(
-                                                    if (isSelected) tealAccent.copy(alpha = 0.16f)
-                                                    else palette.dialogBackground
-                                                )
-                                                .border(
-                                                    1.dp,
-                                                    if (isSelected) tealAccent.copy(alpha = 0.45f)
-                                                    else palette.dialogBorder,
-                                                    RoundedCornerShape(11.dp)
-                                                )
-                                                .padding(vertical = 6.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
-                                        ) {
-                                            Text(
-                                                text = countryInfo?.flag ?: "🌐",
-                                                fontSize = 17.sp
-                                            )
-                                            Text(
-                                                text = countryInfo?.isoCode ?: "--",
-                                                color = if (isSelected) tealAccent else palette.secondaryText,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                letterSpacing = 0.5.sp
-                                            )
-                                        }
-
-                                        Spacer(modifier = Modifier.width(12.dp))
-
-                                        Column(modifier = Modifier.weight(1f)) {
+                                        Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
-                                                Text(
-                                                    text = item.rangeRaw,
-                                                    color = palette.primaryText,
-                                                    fontSize = 14.5.sp,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                if (countryInfo != null) {
-                                                    Text(
-                                                        text = "• ${countryInfo.name}",
-                                                        color = palette.secondaryText,
-                                                        fontSize = 12.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f, fill = false)
-                                                    )
-                                                }
-                                            }
-
-                                            Spacer(modifier = Modifier.height(5.dp))
-
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                if (item.highTraffic) {
-                                                    RangeBadge(
-                                                        text = "HOT",
-                                                        textColor = amberAccent,
-                                                        bgColor = amberAccent.copy(alpha = 0.15f),
-                                                        borderColor = amberAccent.copy(alpha = 0.4f)
-                                                    )
-                                                } else if (item.tag.isNotEmpty()) {
-                                                    RangeBadge(
-                                                        text = item.tag,
-                                                        textColor = emeraldAccent,
-                                                        bgColor = emeraldAccent.copy(alpha = 0.14f),
-                                                        borderColor = emeraldAccent.copy(alpha = 0.38f)
-                                                    )
-                                                }
-                                                if (item.rate > 0.0) {
-                                                    RangeBadge(
-                                                        text = "${item.rate} TK",
-                                                        textColor = palette.accentCyan,
-                                                        bgColor = palette.accentCyan.copy(alpha = 0.14f),
-                                                        borderColor = palette.accentCyan.copy(alpha = 0.38f)
-                                                    )
-                                                }
-
-                                                val infoParts = mutableListOf<String>()
-                                                if (item.hits > 0) infoParts.add("${item.hits} hits")
-                                                val ago = formatTimeAgo(item.lastAt)
-                                                if (ago.isNotEmpty()) infoParts.add(ago)
-                                                val metaText = if (infoParts.isNotEmpty()) {
-                                                    infoParts.joinToString(" • ")
-                                                } else {
-                                                    "RID ${item.rid}"
-                                                }
-                                                Text(
-                                                    text = metaText,
-                                                    color = palette.secondaryText,
-                                                    fontSize = 11.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-
-                                        Spacer(modifier = Modifier.width(8.dp))
-
-                                        Box(
-                                            modifier = Modifier
-                                                .size(26.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (isSelected) tealAccent
-                                                    else palette.dialogBackground
-                                                )
-                                                .border(
-                                                    width = 1.4.dp,
-                                                    color = if (isSelected) tealAccent else palette.dialogBorder,
-                                                    shape = CircleShape
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            if (isSelected) {
                                                 Icon(
-                                                    imageVector = Icons.Filled.Check,
-                                                    contentDescription = "Selected",
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(16.dp)
+                                                    imageVector = Icons.Filled.LocalFireDepartment,
+                                                    contentDescription = null,
+                                                    tint = amberAccent,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = "HIGHEST RANGE",
+                                                    color = amberAccent,
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    letterSpacing = 0.4.sp
                                                 )
                                             }
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = masterRange?.rangeRaw ?: "--",
+                                                color = palette.primaryText,
+                                                fontSize = 12.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val masterCountry = remember(masterRange?.rid) {
+                                                masterRange?.rid?.let { CountryDialCodeHelper.detectFromPhoneNumber(it) }
+                                            }
+                                            Text(
+                                                text = "${masterRange?.hits ?: 0} Hits • ${masterCountry?.flag ?: ""} ${masterCountry?.isoCode ?: masterRange?.countryCode ?: ""}",
+                                                color = palette.secondaryText,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
                                         }
+                                    }
+
+                                    Surface(
+                                        color = Color(0xFF06B6D4).copy(alpha = if (palette.isDark) 0.16f else 0.12f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, Color(0xFF06B6D4).copy(alpha = 0.5f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable {
+                                                val matching = items.firstOrNull { it.rangeRaw == topAppRange } ?: masterRange
+                                                matching?.let { onSelect(it) }
+                                            }
+                                            .testTag("banner_top_app")
+                                    ) {
+                                        Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Bolt,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF06B6D4),
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = "TOP APP",
+                                                    color = Color(0xFF06B6D4),
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    letterSpacing = 0.4.sp
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = "$topAppName ($topAppHits OTPs)",
+                                                color = palette.primaryText,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "On: $topAppRange",
+                                                color = palette.secondaryText,
+                                                fontSize = 10.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                LazyColumn(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 220.dp, max = 380.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    itemsIndexed(
+                                        items,
+                                        key = { idx, item -> "${idx}_${item.provider?.id ?: ""}_${item.rid}_${item.rangeRaw}" }
+                                    ) { idx, item ->
+                                        val isSelected = item.rid.equals(state.selectedRid, ignoreCase = true) ||
+                                            item.rid.equals(state.rangeInput.trim(), ignoreCase = true)
+                                        RangeEntryCard(
+                                            item = item,
+                                            isSelected = isSelected,
+                                            isMaster = (idx == 0),
+                                            accentColor = tealAccent,
+                                            emeraldAccent = emeraldAccent,
+                                            amberAccent = amberAccent,
+                                            testTag = "console_item_${item.rid}",
+                                            onClick = { onSelect(item) }
+                                        )
                                     }
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+
+
+@Composable
+private fun RangeLoadingBox(text: String, accent: Color) {
+    val palette = LocalRcPalette.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(300.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.dialogCard)
+            .border(1.dp, palette.dialogBorder, RoundedCornerShape(16.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(32.dp),
+                strokeWidth = 3.dp,
+                color = accent
+            )
+            Text(
+                text = text,
+                color = palette.secondaryText,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+private fun RangeEmptyBox(
+    message: String,
+    showClearSearch: Boolean,
+    onClearSearch: () -> Unit,
+    onRetry: () -> Unit
+) {
+    val palette = LocalRcPalette.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(300.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.dialogCard)
+            .border(1.dp, palette.dialogBorder, RoundedCornerShape(16.dp))
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.SearchOff,
+                contentDescription = null,
+                tint = palette.secondaryText.copy(alpha = 0.7f),
+                modifier = Modifier.size(38.dp)
+            )
+            Text(
+                text = message,
+                color = palette.primaryText,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (showClearSearch) {
+                    OutlinedButton(onClick = onClearSearch) {
+                        Text("Clear Search", fontSize = 12.sp)
+                    }
+                }
+                Button(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.buttonColors(containerColor = BtnRangeTeal)
+                ) {
+                    Text("Retry", fontSize = 12.sp, color = Color.White)
+                }
+            }
+        }
+    }
+}
+
+private data class BadgeStyle(
+    val label: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val color: Color
+)
+
+@Composable
+private fun AppTypeBadge(appName: String, modifier: Modifier = Modifier) {
+    val style = when (appName) {
+        "Lite" -> BadgeStyle("Lite", Icons.Filled.Bolt, Color(0xFF06B6D4))
+        "Chrome" -> BadgeStyle("Chrome", Icons.Filled.Language, Color(0xFFF59E0B))
+        "Browser" -> BadgeStyle("Browser", Icons.Filled.OpenInBrowser, Color(0xFF10B981))
+        "FB Official" -> BadgeStyle("FB Official", Icons.Filled.ThumbUp, Color(0xFF3B82F6))
+        "Messenger" -> BadgeStyle("Messenger", Icons.Filled.Forum, Color(0xFFA855F7))
+        "Via Browser" -> BadgeStyle("Via Browser", Icons.Filled.Link, Color(0xFFF97316))
+        else -> BadgeStyle(appName.ifEmpty { "Facebook" }, Icons.Filled.Public, Color(0xFF3B82F6))
+    }
+    Surface(
+        color = style.color.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(7.dp),
+        border = BorderStroke(1.dp, style.color.copy(alpha = 0.45f)),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.5.dp)
+        ) {
+            Icon(
+                imageVector = style.icon,
+                contentDescription = style.label,
+                tint = style.color,
+                modifier = Modifier.size(11.5.dp)
+            )
+            Text(
+                text = style.label,
+                color = style.color,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun OtpTypeBadge(otpType: String, modifier: Modifier = Modifier) {
+    val isForget = otpType.equals("Forget", ignoreCase = true)
+    val color = if (isForget) Color(0xFFF59E0B) else Color(0xFF38BDF8)
+    Surface(
+        color = color.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(7.dp),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.45f)),
+        modifier = modifier
+    ) {
+        Text(
+            text = otpType.ifEmpty { "Forget" },
+            color = color,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun LanguageBadge(language: String, modifier: Modifier = Modifier) {
+    val cleanLang = language.ifEmpty { "English" }
+    Surface(
+        color = Color(0xFF64748B).copy(alpha = 0.14f),
+        shape = RoundedCornerShape(7.dp),
+        border = BorderStroke(1.dp, Color(0xFF64748B).copy(alpha = 0.35f)),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Language,
+                contentDescription = null,
+                tint = Color(0xFF94A3B8),
+                modifier = Modifier.size(10.dp)
+            )
+            Text(
+                text = cleanLang,
+                color = Color(0xFFCBD5E1),
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun RangeEntryCard(
+    item: TerminalRangeItem,
+    isSelected: Boolean,
+    isMaster: Boolean = false,
+    accentColor: Color,
+    emeraldAccent: Color,
+    amberAccent: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val palette = LocalRcPalette.current
+    val countryInfo = remember(item.rid) {
+        CountryDialCodeHelper.detectFromPhoneNumber(item.rid)
+    }
+    val shortIso = countryInfo?.isoCode?.ifEmpty { item.countryCode }
+        ?: item.countryCode.trim().uppercase().ifEmpty { "--" }
+    val flagEmoji = countryInfo?.flag
+        ?: item.countryCode.takeIf { it.isNotBlank() }?.let { CountryDialCodeHelper.flagForIso(it) }
+        ?: "🌐"
+    val countryFullName = countryInfo?.name
+        ?: item.countryCode.takeIf { it.isNotBlank() }?.let { CountryDialCodeHelper.countryNameForIso(it) }
+            ?.takeIf { it.isNotBlank() && !it.equals(shortIso, ignoreCase = true) }
+        ?: ""
+
+    val cardBg = when {
+        isSelected -> if (palette.isDark) Color(0xFF0D2832) else Color(0xFFE6FFFA)
+        isMaster -> if (palette.isDark) Color(0xFF2A1C08) else Color(0xFFFEF3C7)
+        else -> palette.dialogCard
+    }
+    val cardBorder = when {
+        isSelected -> accentColor
+        isMaster -> amberAccent
+        else -> palette.dialogBorder
+    }
+
+    val providerBadge = when (item.provider) {
+        NumberApiProvider.MK_NETWORK -> Triple("MK (RC-)", Color(0xFF8B5CF6), Color(0xFF7C3AED))
+        NumberApiProvider.ARZEN_SMS -> Triple("Arzen (RCHUB-)", Color(0xFF3B82F6), Color(0xFF2563EB))
+        NumberApiProvider.SL_VIRTUAL -> Triple("SL", Color(0xFF10B981), Color(0xFF059669))
+        NumberApiProvider.STEX -> Triple("Stex", Color(0xFF14B8A6), Color(0xFF0D9488))
+        null -> null
+    }
+
+    val detectedApp = item.appName.ifEmpty {
+        com.example.data.SmsClassificationHelper.detectFbApp(item.messagePreview)
+    }
+    val detectedOtpType = item.otpType.ifEmpty {
+        com.example.data.SmsClassificationHelper.detectOtpType(item.messagePreview)
+    }
+    val detectedLanguage = item.language.ifEmpty {
+        com.example.data.SmsClassificationHelper.detectSmsLanguage(item.messagePreview)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(cardBg)
+            .border(
+                width = if (isSelected || isMaster) 1.5.dp else 1.dp,
+                color = cardBorder,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp)
+            .testTag(testTag)
+    ) {
+        if (isMaster) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = "Master Range",
+                        tint = amberAccent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "MASTER RANGE #1",
+                        color = amberAccent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.5.sp
+                    )
+                }
+                Text(
+                    text = "🔥 ${item.hits} Hits (Highest)",
+                    color = amberAccent,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Country Flag + Short Code Avatar Box
+            Column(
+                modifier = Modifier
+                    .width(48.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(
+                        if (isSelected) accentColor.copy(alpha = 0.16f)
+                        else if (isMaster) amberAccent.copy(alpha = 0.16f)
+                        else palette.dialogBackground
+                    )
+                    .border(
+                        1.dp,
+                        if (isSelected) accentColor.copy(alpha = 0.45f)
+                        else if (isMaster) amberAccent.copy(alpha = 0.45f)
+                        else palette.dialogBorder,
+                        RoundedCornerShape(11.dp)
+                    )
+                    .padding(vertical = 5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = flagEmoji,
+                    fontSize = 17.sp
+                )
+                Text(
+                    text = shortIso,
+                    color = if (isSelected) accentColor else if (isMaster) amberAccent else palette.secondaryText,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.5.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = item.rangeRaw,
+                        color = palette.primaryText,
+                        fontSize = 14.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (shortIso != "--" || countryFullName.isNotEmpty()) {
+                        val countryLabel = if (countryFullName.isNotEmpty() && shortIso != "--") {
+                            "• $shortIso ($countryFullName)"
+                        } else if (countryFullName.isNotEmpty()) {
+                            "• $countryFullName"
+                        } else {
+                            "• $shortIso"
+                        }
+                        Text(
+                            text = countryLabel,
+                            color = palette.secondaryText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                // Badges row: App Logo/Badge, OTP Type (Forget / 5 Digit), Language, Provider, Hits/Time
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
+                    // 1. App Name + Logo
+                    AppTypeBadge(appName = detectedApp)
+
+                    // 2. OTP Type Badge: Forget vs 5 Digit
+                    OtpTypeBadge(otpType = detectedOtpType)
+
+                    // 3. Language Badge
+                    LanguageBadge(language = detectedLanguage)
+
+                    // 4. Provider Badge (MK / Arzen / Stex / SL)
+                    if (providerBadge != null) {
+                        RangeBadge(
+                            text = providerBadge.first,
+                            textColor = providerBadge.second,
+                            bgColor = providerBadge.third.copy(alpha = 0.14f),
+                            borderColor = providerBadge.third.copy(alpha = 0.38f)
+                        )
+                    }
+
+                    // 5. Hits count & time ago
+                    val infoParts = mutableListOf<String>()
+                    if (item.hits > 0) infoParts.add("${item.hits} hits")
+                    val ago = formatTimeAgo(item.lastAt)
+                    if (ago.isNotEmpty()) infoParts.add(ago)
+                    val metaText = if (infoParts.isNotEmpty()) {
+                        infoParts.joinToString(" • ")
+                    } else {
+                        "RID ${item.rid}"
+                    }
+                    Text(
+                        text = metaText,
+                        color = palette.secondaryText,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isSelected) accentColor
+                        else palette.dialogBackground
+                    )
+                    .border(
+                        width = 1.4.dp,
+                        color = if (isSelected) accentColor else palette.dialogBorder,
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = "Selected",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
                 }
             }
         }
@@ -981,31 +1616,145 @@ private fun RangeBadge(text: String, textColor: Color, bgColor: Color, borderCol
 
 @Composable
 private fun RcApiKeyDialog(
-    currentKey: String,
+    currentStexKey: String,
+    currentMkKey: String,
+    currentSlKey: String,
+    currentArzenKey: String,
+    currentProvider: NumberApiProvider,
     onDismiss: () -> Unit,
-    onSave: (String) -> Boolean
+    onSaveApiKeys: (String, String, String, String, NumberApiProvider) -> Boolean
 ) {
-    var apiKey by remember { mutableStateOf(currentKey) }
+    val palette = LocalRcPalette.current
+    var stexApiKey by remember { mutableStateOf(currentStexKey) }
+    var mkApiKey by remember { mutableStateOf(currentMkKey) }
+    var slApiKey by remember { mutableStateOf(currentSlKey) }
+    var arzenApiKey by remember { mutableStateOf(currentArzenKey) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("⚡ Set RC API Key", fontWeight = FontWeight.Bold) },
+        title = {
+            Text("🔑 API Providers & Keys", fontWeight = FontWeight.Bold)
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Manage manual API keys for all 4 panels. Request routing is automatic (RC- for MK Network, RCHUB- for ArzenSms, Stex & SL for direct ranges).",
+                    fontSize = 12.sp,
+                    color = palette.secondaryText
+                )
+
+                // Stex API Key
                 OutlinedTextField(
-                    value = apiKey,
-                    onValueChange = { apiKey = it },
-                    label = { Text("RC API Key (${com.example.data.Z.KEY_PREFIX}...)") },
+                    value = stexApiKey,
+                    onValueChange = { stexApiKey = it },
+                    label = { Text("Stex API Key (mauthapi)") },
+                    placeholder = { Text("Enter Stex API key") },
                     singleLine = true,
+                    trailingIcon = {
+                        if (stexApiKey.isNotEmpty()) {
+                            IconButton(
+                                onClick = { stexApiKey = "" },
+                                modifier = Modifier.testTag("btn_clear_stex_api_key")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Clear Stex API Key"
+                                )
+                            }
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("input_rc_api_key")
+                        .testTag("input_stex_api_key")
+                )
+
+                // MK Network Key
+                OutlinedTextField(
+                    value = mkApiKey,
+                    onValueChange = { mkApiKey = it },
+                    label = { Text("MK Network Key (mknetwork-key)") },
+                    placeholder = { Text("Enter MK Network v3 API key") },
+                    singleLine = true,
+                    trailingIcon = {
+                        if (mkApiKey.isNotEmpty()) {
+                            IconButton(
+                                onClick = { mkApiKey = "" },
+                                modifier = Modifier.testTag("btn_clear_mk_api_key")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Clear MK API Key"
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_mk_api_key")
+                )
+
+                // SL Virtual Key
+                OutlinedTextField(
+                    value = slApiKey,
+                    onValueChange = { slApiKey = it },
+                    label = { Text("SL Virtual Key (X-API-KEY)") },
+                    placeholder = { Text("Enter SL Virtual Developer API key") },
+                    singleLine = true,
+                    trailingIcon = {
+                        if (slApiKey.isNotEmpty()) {
+                            IconButton(
+                                onClick = { slApiKey = "" },
+                                modifier = Modifier.testTag("btn_clear_sl_api_key")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Clear SL API Key"
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_sl_api_key")
+                )
+
+                // ArzenSms Key
+                OutlinedTextField(
+                    value = arzenApiKey,
+                    onValueChange = { arzenApiKey = it },
+                    label = { Text("ArzenSms Key (X-API-Key)") },
+                    placeholder = { Text("Enter ArzenSms API key (zx_...)") },
+                    singleLine = true,
+                    trailingIcon = {
+                        if (arzenApiKey.isNotEmpty()) {
+                            IconButton(
+                                onClick = { arzenApiKey = "" },
+                                modifier = Modifier.testTag("btn_clear_arzen_api_key")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Clear ArzenSms API Key"
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_arzen_api_key")
                 )
             }
         },
         confirmButton = {
-            Button(onClick = { onSave(apiKey) }) {
-                Text("Save API Key")
+            Button(
+                onClick = { onSaveApiKeys(stexApiKey, mkApiKey, slApiKey, arzenApiKey, currentProvider) },
+                modifier = Modifier.testTag("btn_save_rc_api_key")
+            ) {
+                Text("Save & Apply")
             }
         },
         dismissButton = {

@@ -1047,6 +1047,9 @@ fun RcCreateFbApp(
                     scope.launch { drawerState.close() }
                     viewModel.openDialog(ActiveDialog.RcApiKey)
                 },
+                onSelectApiProvider = { provider ->
+                    viewModel.selectApiProvider(provider)
+                },
                 onOpenSpeed = {
                     scope.launch { drawerState.close() }
                     viewModel.openDialog(ActiveDialog.SpeedSelector)
@@ -1177,10 +1180,13 @@ fun RcCreateFbApp(
                 resultStatus = state.resultStatus,
                 otpStatus = state.otpStatus,
                 unreadNoticeCount = unreadNoticeCount,
+                activeProvider = state.activeProvider,
+                onToggleApiProvider = remember(viewModel) { { viewModel.toggleApiProvider() } },
                 onBackOrRefresh = remember(viewModel) { { viewModel.onBackOrReloadWeb() } },
                 onOpenNoticesDialog = remember(viewModel) { { viewModel.openDialog(ActiveDialog.Notices) } },
                 onOpenSpeedDialog = remember(viewModel) { { viewModel.openDialog(ActiveDialog.SpeedSelector) } },
                 onRangeButtonClick = remember(viewModel) { { viewModel.openDialog(ActiveDialog.RangePicker) } },
+                onConsoleButtonClick = remember(viewModel) { { viewModel.openDialog(ActiveDialog.ConsoleViewer) } },
                 onFbClick = remember(viewModel) { { viewModel.onFbButtonClick() } },
                 onMbasicClick = remember(viewModel) { { viewModel.onMbasicClick() } },
                 onUidClick = remember(viewModel) {
@@ -1883,9 +1889,19 @@ fun RcCreateFbApp(
             noticeError = noticeError,
             onDismiss = { viewModel.dismissDialog() },
         onSelectRangeTab = { viewModel.loadRangesForTab(it) },
+        onSelectRangeProvider = { viewModel.selectApiProvider(it) },
+        onSelectRangeProviderFilter = { viewModel.selectRangeProviderFilter(it) },
+        onRefreshRanges = { viewModel.loadFbRanges() },
         onRangeSearchChange = { viewModel.onRangeSearchQueryChange(it) },
         onSelectRange = { viewModel.onRangeSelected(it) },
+        onSelectConsoleProviderFilter = { viewModel.selectConsoleProviderFilter(it) },
+        onConsoleSearchChange = { viewModel.onConsoleSearchQueryChange(it) },
+        onToggleConsoleAutoLive = { viewModel.toggleConsoleAutoLive() },
+        onRefreshConsole = { viewModel.refreshConsoleNow() },
         onSaveRcApi = { key -> viewModel.saveRcApiConfig(key) },
+        onSaveApiKeys = { rcKey, mkKey, slKey, arzenKey, provider ->
+            viewModel.saveApiKeys(rcKey, mkKey, slKey, arzenKey, provider)
+        },
         onSelectSpeed = { viewModel.setSpeedMultiplier(it) },
         onRefreshNotices = { viewModel.refreshNotices() },
         onOpenNoticeCenter = { viewModel.openNoticesDialogFromNotification() },

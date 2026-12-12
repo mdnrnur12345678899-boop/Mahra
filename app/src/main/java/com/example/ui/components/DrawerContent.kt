@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.PermDeviceInformation
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Speed
@@ -74,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.NumberApiProvider
 import com.example.data.ProxyRuntimeState
 import com.example.data.Z
 import com.example.service.PermissionStatusHelper
@@ -96,6 +98,7 @@ fun RcDrawerContent(
     state: MainUiState,
     proxyState: ProxyRuntimeState,
     onSetApiKey: () -> Unit,
+    onSelectApiProvider: (NumberApiProvider) -> Unit = {},
     onOpenSpeed: () -> Unit,
     onToggleCheck: () -> Unit,
     onOpenTelegram: () -> Unit,
@@ -200,9 +203,13 @@ fun RcDrawerContent(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val anyKeyConfigured = state.stexApiKey.isNotBlank() ||
+                                state.mkApiKey.isNotBlank() ||
+                                state.slApiKey.isNotBlank() ||
+                                state.arzenApiKey.isNotBlank()
                             StatusChip(
-                                text = if (state.rcApiKey.isNotBlank()) "READY" else "NO KEY",
-                                accent = if (state.rcApiKey.isNotBlank()) Color(0xFF34D399) else Color(0xFFF87171)
+                                text = if (anyKeyConfigured) "ALL PANELS" else "NO KEYS",
+                                accent = if (anyKeyConfigured) Color(0xFF34D399) else Color(0xFFF87171)
                             )
                             StatusChip(
                                 text = if (state.useRealDeviceIdentity) "REAL" else state.currentDeviceId.take(6).ifEmpty { "AUTO" },
@@ -535,11 +542,11 @@ fun RcDrawerContent(
                         modifier = Modifier.weight(1f)
                     )
                     CompactGridTile(
-                        title = "RC Key",
-                        badgeText = if (state.rcApiKey.isNotBlank()) "SET" else "ADD",
+                        title = "API Keys",
+                        badgeText = if (state.activeApiKey.isNotBlank()) state.activeProvider.shortLabel else "ADD",
                         icon = Icons.Filled.Key,
                         accentColor = DrawerApiBlue,
-                        isActive = state.rcApiKey.isNotBlank(),
+                        isActive = state.activeApiKey.isNotBlank(),
                         testTag = "menu_set_rc_api_key",
                         onClick = onSetApiKey,
                         modifier = Modifier.weight(1f)

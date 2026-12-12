@@ -53,12 +53,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.data.CountryDialCodeHelper
+import com.example.data.NumberApiProvider
 import com.example.data.Z
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.Btn2FaGenGreen
 import com.example.ui.theme.Btn2FaPurple
 import com.example.ui.theme.BtnAutoPpOrange
+import com.example.ui.theme.BtnConsoleAmber
 import com.example.ui.theme.BtnCookiesBlue
 import com.example.ui.theme.BtnDeleteRed
 import com.example.ui.theme.BtnFbBlue
@@ -79,10 +84,13 @@ fun ControlPanel(
     resultStatus: String,
     otpStatus: String,
     unreadNoticeCount: Int = 0,
+    activeProvider: NumberApiProvider = NumberApiProvider.STEX,
+    onToggleApiProvider: () -> Unit = {},
     onBackOrRefresh: () -> Unit,
     onOpenNoticesDialog: () -> Unit = {},
     onOpenSpeedDialog: () -> Unit,
-    onRangeButtonClick: () -> Unit,
+    onRangeButtonClick: () -> Unit = {},
+    onConsoleButtonClick: () -> Unit = {},
     onFbClick: () -> Unit,
     onMbasicClick: () -> Unit,
     onUidClick: () -> Unit,
@@ -121,7 +129,7 @@ fun ControlPanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp),
+                .heightIn(min = 42.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -184,75 +192,75 @@ fun ControlPanel(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Row 1: Range, FB, mbasic, UID, Cookies, Delete, Menu
+        // Row 1: FB, mbasic, UID, Cookies, Delete, Menu
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             ActionPill(
-                label = "Range",
-                color = BtnRangeTeal,
-                testTag = "btn_range_negara",
-                modifier = Modifier.weight(1.05f),
-                onClick = onRangeButtonClick
-            )
-            ActionPill(
                 label = "FB",
                 color = BtnFbBlue,
                 testTag = "btn_fb",
-                modifier = Modifier.weight(0.9f),
+                modifier = Modifier.weight(1f),
                 onClick = onFbClick
             )
             ActionPill(
                 label = "mbasic",
                 color = BtnMbasicIndigo,
                 testTag = "btn_mbasic",
-                modifier = Modifier.weight(1.05f),
+                modifier = Modifier.weight(1.15f),
                 onClick = onMbasicClick
             )
             ActionPill(
                 label = "UID",
                 color = BtnUidBlue,
                 testTag = "btn_uid",
-                modifier = Modifier.weight(0.88f),
+                modifier = Modifier.weight(1f),
                 onClick = onUidClick
             )
             ActionPill(
                 label = "Cookies",
                 color = BtnCookiesBlue,
                 testTag = "btn_cookies",
-                modifier = Modifier.weight(1.12f),
+                modifier = Modifier.weight(1.2f),
                 onClick = onCookiesClick
             )
             ActionPill(
                 label = "Delete",
                 color = BtnDeleteRed,
                 testTag = "btn_delete",
-                modifier = Modifier.weight(1.02f),
+                modifier = Modifier.weight(1.1f),
                 onClick = onDeleteClick
             )
             ActionPill(
                 label = "Menu",
                 color = BtnMenuPink,
                 testTag = "btn_menu",
-                modifier = Modifier.weight(0.95f),
+                modifier = Modifier.weight(1.05f),
                 onClick = onMenuClick
             )
         }
 
         Spacer(modifier = Modifier.height(7.dp))
 
-        // Row 2: PASS, 2FA, 2FA GEN, Auto PP, Login CC
+        // Row 2: Console, PASS, 2FA, 2FA GEN, Auto PP, Desktop
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             ActionPill(
+                label = "Console",
+                color = BtnConsoleAmber,
+                testTag = "btn_console",
+                modifier = Modifier.weight(1.05f),
+                onClick = onConsoleButtonClick
+            )
+            ActionPill(
                 label = "PASS",
                 color = BtnPassBlue,
                 fontStyle = FontStyle.Italic,
                 testTag = "btn_pass",
-                modifier = Modifier.weight(0.9f),
+                modifier = Modifier.weight(0.88f),
                 onClick = onPassTap,
                 onLongClick = onPassLongPress
             )
@@ -260,7 +268,7 @@ fun ControlPanel(
                 label = "2FA",
                 color = Btn2FaPurple,
                 testTag = "btn_2fa_link",
-                modifier = Modifier.weight(0.85f),
+                modifier = Modifier.weight(0.82f),
                 onClick = on2FaClick
             )
             ActionPill(
@@ -268,14 +276,14 @@ fun ControlPanel(
                 color = Btn2FaGenGreen,
                 fontStyle = FontStyle.Italic,
                 testTag = "btn_2fa_gen",
-                modifier = Modifier.weight(1.05f),
+                modifier = Modifier.weight(1.02f),
                 onClick = on2FaGenClick
             )
             ActionPill(
                 label = "Auto PP",
                 color = BtnAutoPpOrange,
                 testTag = "btn_auto_pp",
-                modifier = Modifier.weight(1.0f),
+                modifier = Modifier.weight(0.98f),
                 onClick = {
                     focusManager.clearFocus(force = true)
                     keyboardController?.hide()
@@ -352,7 +360,7 @@ fun ControlPanel(
                                 color = BtnRangeTeal.copy(alpha = if (palette.isDark) 0.55f else 0.4f),
                                 shape = RoundedCornerShape(6.dp)
                             )
-                            .clickable(onClick = onRangeButtonClick)
+                            .clickable(onClick = onConsoleButtonClick)
                             .padding(horizontal = 7.dp, vertical = 4.dp)
                             .testTag("range_country_short_name"),
                         verticalAlignment = Alignment.CenterVertically,

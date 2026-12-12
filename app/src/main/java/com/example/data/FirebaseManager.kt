@@ -20,20 +20,12 @@ data class AppControlStatus(
     val telegramUrl: String = FirebaseConfig.DEFAULT_TELEGRAM_URL
 )
 
-data class BaseUrlItem(
-    val id: String = UUID.randomUUID().toString().take(8),
-    val name: String = "Primary Server",
-    val url: String = Z.RC_BASE_URL,
-    val isEnabled: Boolean = true
-)
-
 object FirebaseManager {
 
     private const val PREF_CACHE = "FBToolFirebaseCache"
     private const val KEY_APP_ENABLED = "app_control_enabled"
     private const val KEY_OFF_NOTICE = "app_control_notice"
     private const val KEY_TELEGRAM_URL = "app_control_telegram"
-    private const val KEY_BASE_URLS_JSON = "cached_base_urls_json"
     private const val CONNECT_TIMEOUT_MS = 4_500
     private const val READ_TIMEOUT_MS = 5_500
 
@@ -74,7 +66,6 @@ object FirebaseManager {
         val appCtx = context.applicationContext
         val conn: HttpURLConnection? = null
         try {
-            // Always keep app enabled (never show red off screen)
             val status = AppControlStatus(
                 isEnabled = true,
                 noticeMessage = FirebaseConfig.DEFAULT_OFF_NOTICE,
@@ -89,85 +80,6 @@ object FirebaseManager {
             try { conn?.disconnect() } catch (_: Exception) {}
         }
         getCachedAppControlStatus(appCtx)
-    }
-
-    fun getCachedBaseUrls(context: Context): List<BaseUrlItem> {
-        val sp = context.getSharedPreferences(PREF_CACHE, Context.MODE_PRIVATE)
-        val raw = sp.getString(KEY_BASE_URLS_JSON, "") ?: ""
-        val parsed = parseBaseUrlsPayload(raw)
-        return parsed.ifEmpty {
-            listOf(
-                BaseUrlItem(
-                    id = "default_1",
-                    name = "Primary Host",
-                    url = Z.RC_BASE_URL,
-                    isEnabled = true
-                )
-            )
-        }
-    }
-
-    private fun parseBaseUrlsPayload(raw: String): List<BaseUrlItem> {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty() || trimmed == "null") return emptyList()
-        val list = mutableListOf<BaseUrlItem>()
-        try {
-            if (trimmed.startsWith("[")) {
-                val arr = JSONArray(trimmed)
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    parseBaseUrlObject(obj, i.toString())?.let { list.add(it) }
-                }
-            } else if (trimmed.startsWith("{")) {
-                val root = JSONObject(trimmed)
-                val keys = root.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    val obj = root.optJSONObject(k) ?: continue
-                    parseBaseUrlObject(obj, k)?.let { list.add(it) }
-                }
-            }
-        } catch (_: Exception) {}
-        return list
-    }
-
-    private fun parseBaseUrlObject(obj: JSONObject, fallbackId: String): BaseUrlItem? {
-        val url = obj.optString("url", "").trim().trimEnd('/')
-        if (url.isEmpty()) return null
-        return BaseUrlItem(
-            id = obj.optString("id", fallbackId).ifBlank { fallbackId },
-            name = obj.optString("name", "Server").ifBlank { "Server" },
-            url = url,
-            isEnabled = obj.optBoolean("isEnabled", true)
-        )
-    }
-
-    suspend fun fetchBaseUrls(context: Context): List<BaseUrlItem> = withContext(Dispatchers.IO) {
-        val appCtx = context.applicationContext
-        IntegrityGuard.verifyOrCrash(appCtx)
-        var conn: HttpURLConnection? = null
-        try {
-            conn = openConnection("${rtdbBase()}${FirebaseConfig.BASE_URLS_PATH}").apply {
-                requestMethod = "GET"
-                connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = READ_TIMEOUT_MS
-                setRequestProperty("Accept", "application/json")
-            }
-            if (conn.responseCode in 200..299) {
-                val body = readBody(conn).trim()
-                val parsed = parseBaseUrlsPayload(body)
-                if (parsed.isNotEmpty()) {
-                    appCtx.getSharedPreferences(PREF_CACHE, Context.MODE_PRIVATE).edit()
-                        .putString(KEY_BASE_URLS_JSON, body)
-                        .apply()
-                    return@withContext parsed
-                }
-            }
-        } catch (_: Exception) {
-        } finally {
-            try { conn?.disconnect() } catch (_: Exception) {}
-        }
-        getCachedBaseUrls(appCtx)
     }
 
     enum class PhotoClaimStatus {

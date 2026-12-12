@@ -85,62 +85,12 @@ object BackgroundPollingEngine {
     fun ensureNoticesPolling(context: Context) {
         val appCtx = context.applicationContext
         ensureChannels(appCtx)
-        if (noticesPollingJob?.isActive == true) return
-
-        noticesPollingJob = engineScope.launch {
-            com.example.data.IntegrityGuard.verifyOrCrash(appCtx)
-            // Immediate fetch on launch
-            try {
-                fetchAndProcessNotices(appCtx)
-            } catch (_: Exception) {}
-
-            while (isActive) {
-                delay(3000L) // Poll every 3 seconds as requested
-                try {
-                    fetchAndProcessNotices(appCtx)
-                } catch (_: Exception) {}
-            }
-        }
+        com.example.data.IntegrityGuard.verifyOrCrash(appCtx)
     }
 
     suspend fun fetchAndProcessNotices(context: Context) {
-        val appCtx = context.applicationContext
-        val sp = appCtx.getSharedPreferences("FBToolSecretStore", Context.MODE_PRIVATE)
-        val apiKey = (sp.getString("rc_api_key", Z.DEFAULT_RC_API_KEY) ?: Z.DEFAULT_RC_API_KEY).trim()
-        if (apiKey.isEmpty()) return
-
-        val lastId = NoticeManager.getLastId(appCtx)
-        val urls = try {
-            FirebaseManager.fetchBaseUrls(appCtx).filter { it.isEnabled }.map { it.url.trim().trimEnd('/') }.ifEmpty { listOf(Z.RC_BASE_URL) }
-        } catch (_: Exception) {
-            listOf(Z.RC_BASE_URL)
-        }
-
-        var res = NoticesFetchResult(emptyList(), 0L, 0, "Connection error")
-        for (url in urls) {
-            val candidate = RcApiClient.fetchNotices(
-                baseUrl = url,
-                apiKey = apiKey,
-                sinceId = lastId,
-                limit = 50
-            )
-            res = candidate
-            if (candidate.httpCode == 200) break
-        }
-
-        if (res.httpCode == 200) {
-            if (res.notices.isNotEmpty()) {
-                val (_, newlyArrived) = NoticeManager.mergeFetchedNotices(appCtx, res.notices, res.latestId)
-                if (newlyArrived.isNotEmpty()) {
-                    val latest = newlyArrived.last()
-                    mainHandler.post {
-                        showNoticeNotification(appCtx, latest)
-                    }
-                }
-            }
-        } else if (res.error.isNotEmpty() && res.httpCode != 200) {
-            NoticeManager.setErrorStatus(res.error)
-        }
+        // Notices endpoint removed in new @public/api backend
+        NoticeManager.setErrorStatus("")
     }
 
     fun showNoticeNotification(context: Context, notice: NoticeItem) {
@@ -173,20 +123,53 @@ object BackgroundPollingEngine {
         } catch (_: Exception) {}
     }
 
-    fun startOtpPolling(context: Context, basePath: String, apiKey: String, targetNumber: String) {
+    private fun loadPersistedProcessedOtpIds(context: Context): Set<String> {
+        val sp = context.getSharedPreferences("FBToolSecretStore", Context.MODE_PRIVATE)
+        val raw = sp.getString("processed_otp_ids_v1", "") ?: ""
+        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    private fun persistProcessedOtpId(context: Context, otpId: String) {
+        if (otpId.isBlank()) return
+        val existing = loadPersistedProcessedOtpIds(context).toMutableList()
+        if (!existing.contains(otpId)) {
+            existing.add(otpId)
+            val trimmed = if (existing.size > 120) existing.takeLast(120) else existing
+            context.getSharedPreferences("FBToolSecretStore", Context.MODE_PRIVATE)
+                .edit()
+                .putString("processed_otp_ids_v1", trimmed.joinToString(","))
+                .apply()
+        }
+    }
+
+    fun startOtpPolling(
+        context: Context,
+        basePath: String,
+        apiKey: String,
+        targetNumber: String,
+        provider: com.example.data.NumberApiProvider = com.example.data.NumberApiProvider.STEX,
+        requestId: Long = 0L,
+        rentalId: String = ""
+    ) {
         val appCtx = context.applicationContext
         stopOtpPolling()
         val cleanTarget = targetNumber.replace(Regex("[^0-9]"), "")
         if (cleanTarget.isEmpty()) return
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
-            OtpManager.publishLiveStatus(cleanTarget, "OTP: Set API Key", isFinished = true)
+            OtpManager.publishLiveStatus(cleanTarget, "OTP: Set ${provider.displayName} Key", isFinished = true)
             return
         }
 
         ensureChannels(appCtx)
         val myToken = otpPollingToken.incrementAndGet()
-        OtpManager.publishLiveStatus(cleanTarget, "OTP: Waiting...")
+        val nowMs = System.currentTimeMillis()
+        // Reject hits older than 3 minutes before number allocation (when phone clock is valid)
+        val minAcceptedTimeMs = if (nowMs > 1_700_000_000_000L) nowMs - 180_000L else 0L
+        synchronized(processedOtpIds) {
+            processedOtpIds.addAll(loadPersistedProcessedOtpIds(appCtx))
+        }
+        OtpManager.publishLiveStatus(cleanTarget, "OTP (${provider.shortLabel}): Waiting...")
 
         otpPollingJob = engineScope.launch {
             val orderedSet = LinkedHashSet<String>()
@@ -194,23 +177,37 @@ object BackgroundPollingEngine {
             if (preferredClean.isNotEmpty()) {
                 orderedSet.add(preferredClean)
             }
-            try {
-                FirebaseManager.fetchBaseUrls(appCtx)
-                    .filter { it.isEnabled }
-                    .map { it.url.trim().trimEnd('/') }
-                    .filter { it.isNotEmpty() }
-                    .forEach { orderedSet.add(it) }
-            } catch (_: Exception) {}
-            if (orderedSet.isEmpty()) {
-                orderedSet.add(Z.RC_BASE_URL)
+            val defaultClean = when (provider) {
+                com.example.data.NumberApiProvider.STEX -> Z.STEX_BASE_URL.trim().trimEnd('/')
+                com.example.data.NumberApiProvider.MK_NETWORK -> Z.MK_BASE_URL.trim().trimEnd('/')
+                com.example.data.NumberApiProvider.SL_VIRTUAL -> Z.SL_BASE_URL.trim().trimEnd('/')
+                com.example.data.NumberApiProvider.ARZEN_SMS -> Z.ARZEN_BASE_URL.trim().trimEnd('/')
+            }
+            if (defaultClean.isNotEmpty()) {
+                orderedSet.add(defaultClean)
             }
 
             val activeUrls = orderedSet.toMutableList()
             var urlIndex = 0
+            val waitIntervalMs = when {
+                provider == com.example.data.NumberApiProvider.ARZEN_SMS && requestId > 0L -> 400L
+                provider == com.example.data.NumberApiProvider.STEX -> 2500L
+                else -> 3000L
+            }
 
             while (isActive && otpPollingToken.get() == myToken && activeUrls.isNotEmpty()) {
                 val targetUrl = activeUrls[urlIndex % activeUrls.size]
-                val step = RcApiClient.pollOtpOnce(targetUrl, cleanKey, cleanTarget) { conn ->
+                val excludedSnapshot = synchronized(processedOtpIds) { processedOtpIds.toSet() }
+                val step = RcApiClient.pollOtpOnce(
+                    baseUrl = targetUrl,
+                    apiKey = cleanKey,
+                    cleanTarget = cleanTarget,
+                    excludedOtpIds = excludedSnapshot,
+                    minAcceptedTimeMs = minAcceptedTimeMs,
+                    provider = provider,
+                    requestId = requestId,
+                    rentalId = rentalId
+                ) { conn ->
                     activeOtpConn = conn
                 }
                 activeOtpConn = null
@@ -219,7 +216,7 @@ object BackgroundPollingEngine {
 
                 when (step) {
                     is OtpPollStep.Received -> {
-                        val otpId = "${cleanTarget}_${step.timeMs}"
+                        val otpId = step.otpId.ifEmpty { "${cleanTarget}${step.timeMs}" }
                         val alreadyProcessed = synchronized(processedOtpIds) {
                             if (processedOtpIds.contains(otpId)) true
                             else {
@@ -228,6 +225,7 @@ object BackgroundPollingEngine {
                             }
                         }
                         if (!alreadyProcessed) {
+                            persistProcessedOtpId(appCtx, otpId)
                             OtpManager.updateOtp(appCtx, cleanTarget, step.otp, step.message)
                             OtpManager.setPendingAutoCopyOtp(appCtx, step.otp)
                             OtpManager.publishLiveStatus(
@@ -276,10 +274,10 @@ object BackgroundPollingEngine {
                         OtpManager.publishLiveStatus(cleanTarget, "OTP: ${step.message}", isFinished = true)
                         break
                     }
-                    is OtpPollStep.Waiting -> delay(250L)
+                    is OtpPollStep.Waiting -> delay(waitIntervalMs)
                     is OtpPollStep.RetryDelay -> {
                         urlIndex++
-                        delay(1500L)
+                        delay(waitIntervalMs)
                     }
                 }
             }
