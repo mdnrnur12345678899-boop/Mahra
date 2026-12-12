@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">RCcreateFB</string>
+    <string name="accessibility_service_label">RC Tools Auto Create</string>
+    <string name="accessibility_service_description">Allows RCcreateFB Auto Create bubble to automatically tap Create account, Get started, and fill registration details &amp; OTP inside Facebook Lite, Official Facebook, Messenger, and Clone apps when triggered by the user.</string>
+</resources>
